@@ -9,14 +9,14 @@ import time
 import cv2
 
 ROOT=Path(__file__).resolve().parents[2]
-sys.path.insert(0,str(ROOT/'vision/src'))
+sys.path[:0]=[str(ROOT/'vision/src'),str(ROOT/'upper/src')]
 os.environ.setdefault('YOLO_OFFLINE','1')
 from yolo_tracker import YoloBodyTracker
+from vision_service import sample_video
 
 
 def main():
-    samples=os.environ.get('ROBOFISH_VISION_SAMPLES')
-    source=next(iter(sorted(Path(samples).glob('*.mp4')))) if samples else ROOT.parent/'屏幕录制 2026-10-18 115851.mp4'
+    source=sample_video()
     output=ROOT/'build/checks/host-vision/yolo-imu'
     output.mkdir(parents=True,exist_ok=True)
     capture=cv2.VideoCapture(str(source))

@@ -14,6 +14,23 @@
 
 USB 观察仅在 `ROBOTFISH_USB_DIAGNOSTICS=ON` 时编译，Type-C COM26 每 100ms 输出一行 `USBSTAT {...}`，包含 roll/pitch/yaw、数据年龄、CRC/接收错误、LoRa 接收计数和最后命令。此构建选项默认 OFF，当前测试缓存已启用；关闭时以 `-DROBOTFISH_USB_DIAGNOSTICS=OFF` 重新构建。
 
+## 独立原始摄像头录像
+
+双击 [tools/record_camera.cmd](tools/record_camera.cmd)，输入摄像头端口索引（`0`、`1`、`2` 等，不是 COM 串口号）。先关闭上位机的视觉采集或其他占用同一摄像头的程序。本工具不加载模型、不连接机器鱼；预览文字只显示在窗口中，保存的视频没有标定线、轨迹、检测框或状态文字。
+
+预览稳定至少 1 秒后，在“原始录像控制”窗口点击 **开始录制**；按钮变成红色 **停止并保存**，状态栏显示录制时长、已写帧数和文件名。点击停止后先提示保存／校验，成功后显示绿色 **保存成功** 和文件路径；点击 **开始新录像** 可继续录下一段。点击 **保存并退出** 或关闭窗口会保存当前录像并给出确认，不需要键盘操作。原 R／Q／Esc 快捷键仍兼容；不要直接结束 Python 进程或强制关机。
+
+也可以在工程根目录指定端口；不传 `--width` 和 `--height` 时保留摄像头默认尺寸：
+
+```powershell
+.\tools\record_camera.cmd --camera 1
+.\tools\record_camera.cmd --camera 1 --width 1280 --height 720 --fps 30
+```
+
+输出在 `build/records/raw-camera/`，每段保存唯一命名的 MP4、接收时间戳 CSV 和参数／校验结果 JSON，不覆盖已有录像。`--output` 可改目录，相对路径以工程根目录为基准。请求相机帧率默认30，编码帧率取预览实测速度；每次收到的画面仅写一次、不人为补帧。MP4 为无叠加的压缩图像，不是传感器 RAW；采集速度波动时固定帧率回放可能有时间偏差，以 CSV 软件接收时间戳为准。
+
+独立 Python 源码为 [tools/record_camera.py](tools/record_camera.py)，只依赖 OpenCV 和标准库，不导入工程服务。双击入口默认使用本机已有视觉 Python；其他机器可设置 `ROBOFISH_VISION_PYTHON` 为安装了 OpenCV 的解释器，或直接用该解释器运行脚本。入口参数说明可运行 `.\tools\record_camera.cmd --help`。
+
 ## 当前串口与回传
 
 已通过 easyeda-agent 回读工程“比赛机器鱼V4.0 XIAOesp32”的 `PCB1_1` 及其原理图，接口映射如下：

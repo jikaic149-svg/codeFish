@@ -4,7 +4,16 @@ import os
 from pathlib import Path
 import subprocess
 
-OPENOCD_HOME = Path(os.environ.get('ROBOFISH_OPENOCD_HOME', r'D:\OPENOCD\openocd-custom-20260922'))
+_project = Path(__file__).resolve().parents[2]
+WORKSPACE = (_project / os.environ.get('ROBOFISH_WORKSPACE', '.')).resolve()
+
+
+def project_path(value):
+    """Resolve configured relative paths against the project, never the caller's cwd."""
+    return (WORKSPACE / value).resolve()
+
+
+OPENOCD_HOME = project_path(os.environ.get('ROBOFISH_OPENOCD_HOME', r'D:\OPENOCD\openocd-custom-20260922'))
 OPENOCD = OPENOCD_HOME / 'bin/openocd.exe'
 SCRIPTS = OPENOCD_HOME / 'share/openocd/scripts'
 
@@ -21,6 +30,3 @@ def info():
         except (OSError, subprocess.TimeoutExpired):
             result.update(available=False, version='OpenOCD无法启动')
     return result
-
-_ui_root=Path(__file__).resolve().parents[1]
-WORKSPACE=Path(os.environ.get("ROBOFISH_WORKSPACE",_ui_root.parent))

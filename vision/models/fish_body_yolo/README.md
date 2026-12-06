@@ -1,10 +1,16 @@
 # 黑色机器鱼 YOLO 检测模型
 
-当前 [best.pt](best.pt) 为优化后交付模型，检测黑色机器鱼全身，包括鱼鳍和尾部；类别固定为 `0: fish`。约 6.3 MB，输入 960，默认置信度 0.25。
+当前 [best.pt](best.pt) 为2026-12-06增量训练交付模型 `yolov8n-960-incremental-20261206`，检测黑色机器鱼全身，包括鱼鳍和尾部；类别固定为 `0: fish`，输入960、默认置信度0.25。已按用户明确要求切换，保持所有入口的工程相对路径不变。
 
-训练只使用用户指定的 `SAKANA/屏幕录制 2026-10-18 115851.mp4`，没有加入其他机器鱼视频。源视频 SHA256 为 `b47664d4d0621adf8bee890f2f2c314cf3337d166360612fb579a0e4e9a778d1`；模型选择、权重 SHA256 和评估值随 `selection.json`、`metrics.json` 保存。完整训练目录仅保留在本机 `vision/experiments/fish_body_yolo/runs/yolov8n-960-robust-v3/`（工程根目录相对路径）。
+继承旧robust-v3的已训练权重，完整保留旧263张训练视图并加入新两段录像审核后的66张，共329张；第三段25张仅最终校验，旧12张验证、旧13张回归保留。实际17轮早停，部署的是最佳第2轮 `best.pt`，不是最终第17轮 `last.pt`。SHA256：`e68ec1c92d3495c21204450bba808029144a8ea8e61e69b67a9789375135a9e8`。
 
-## 优化与结果
+新留出25张mAP50为90.01%，旧13张mAP50为99.50%，但旧mAP50-95由60.23%降至54.84%，仍有漏检／定位误差。完整数据与评估在工程 `vision/experiments/fish_body_yolo/runs/yolov8n-960-incremental-20261206/`。同场景小型留出不证明跨环境泛化或闭环循迹合格。
+
+旧best／last、旧指标、选择记录及本说明的旧版完整保存在 [archive/ae165099153b8fac](archive/ae165099153b8fac/)。[selection.json](selection.json)记录来源、哈希与备份；[metrics.json](metrics.json)保存当前模型结果。此次仅切换PT，未启用离线Gamma预处理，不能把误检4→1的Gamma实验结果当作当前配置结果。
+
+## 旧robust-v3优化与结果（历史，非当前增量模型指标）
+
+下述历史模型只使用 `SAKANA/屏幕录制 2026-10-18 115851.mp4`，SHA256为 `b47664d4d0621adf8bee890f2f2c314cf3337d166360612fb579a0e4e9a778d1`；当时的“当前模型”指已归档robust-v3。
 
 保留已确认的紧框和时间划分：训练原帧 60 张、验证 12 张、测试 13 张，集合间隔 7.5 秒。原训练帧派生出 180 张光照、背景模糊、背景纹理增强图及 23 张背景负样本，共 263 张训练视图。派生图没有改动鱼体框坐标，验证、测试原帧未参与训练。
 
@@ -37,12 +43,14 @@
 
 - [best.pt](best.pt)、[last.pt](last.pt)、[metrics.json](metrics.json)。
 - 本机生成的检测预览、视频、逐帧框坐标和完整训练目录不随 Git 上传。
-- 完整训练配置、曲线、标注与确认记录保留在本机 `vision/experiments/fish_body_yolo/runs/yolov8n-960-robust-v3/`。
-- 实际运行跟踪视频在 `../../../build/checks/host-vision/yolo-imu/runtime_tracking.mp4`（相对本文件）：1741 帧由 YOLO 确认，4 帧由相邻帧光流实测补齐，1745 帧均保留位置，轨迹 ID 为 1。该统计是覆盖率，不是逐帧准确率。
+- 当前完整训练配置、曲线、标注与确认记录保留在本机 `vision/experiments/fish_body_yolo/runs/yolov8n-960-incremental-20261206/`。
+- 旧robust-v3运行跟踪视频在 `../../../build/checks/host-vision/yolo-imu/runtime_tracking.mp4`（相对本文件）：1741 帧由 YOLO 确认，4 帧由相邻帧光流实测补齐，1745 帧均保留位置，轨迹 ID 为 1。该历史统计不是当前增量模型验收，也不是逐帧准确率。
 
 ## 使用
 
 上位机默认加载本目录 `best.pt`，视觉运行时同时使用短时光流测量保持位置连续；控制航向来自标定后的 IMU yaw，不从位移或光流方向推算。以下示例在工程根目录执行。
+
+若视觉已经运行，需要停止视觉后重新启动，内存中的旧权重不会自动热更新。本轮没有重启用户服务、打开相机或发送实鱼指令。独立便携包需另行同步，不由源工程模型替换自动更新。
 
 ```python
 from ultralytics import YOLO

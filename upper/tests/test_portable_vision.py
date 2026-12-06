@@ -21,6 +21,17 @@ def _fake_portable_root(folder: str) -> Path:
 
 
 class PortableVisionTests(unittest.TestCase):
+    def test_relative_vision_python_is_package_relative(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = _fake_portable_root(folder)
+            python = root / 'vision-env/Scripts/python.exe'
+            python.parent.mkdir(parents=True)
+            python.touch()
+            with patch.dict(os.environ, {'ROBOFISH_VISION_PYTHON': 'vision-env/Scripts/python.exe'}, clear=True), \
+                    patch.object(portable, 'ROOT', root), \
+                    patch.object(portable, 'STATE', root / 'state'):
+                self.assertEqual(portable.environment()['ROBOFISH_VISION_PYTHON'], str(python))
+
     def test_auto_gpu_unhides_cuda_even_from_an_old_cpu_editor_terminal(self):
         with tempfile.TemporaryDirectory() as folder:
             root = _fake_portable_root(folder)

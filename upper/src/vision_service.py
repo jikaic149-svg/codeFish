@@ -9,7 +9,7 @@ import subprocess
 import threading
 import time
 
-from tooling import WORKSPACE
+from tooling import WORKSPACE, project_path
 
 TASKS={'MARKER_ROI','HEAD_DIRECTION','POOL_CALIB','POOL_SIZE','PREVIEW','AUTO_START','AUTO_STOP',
        'SAMPLE_START','SAMPLE_STOP','SNAPSHOT','PERSPECTIVE_TEST','EXIT','VIEW','PREVIEW_FPS',
@@ -17,9 +17,24 @@ TASKS={'MARKER_ROI','HEAD_DIRECTION','POOL_CALIB','POOL_SIZE','PREVIEW','AUTO_ST
 
 
 def vision_python():
-    python=Path(os.environ.get('ROBOFISH_VISION_PYTHON',r'D:\python\venvs\yolo\ultralytics\8.4.118\Scripts\python.exe'))
+    python=project_path(os.environ.get('ROBOFISH_VISION_PYTHON',r'D:\python\venvs\yolo\ultralytics\8.4.118\Scripts\python.exe'))
     if not python.is_file():raise RuntimeError('找不到视觉Python环境')
     return python
+
+
+def sample_video():
+    configured = os.environ.get('ROBOFISH_VISION_SAMPLES')
+    if configured:
+        folder = project_path(configured)
+        sample = next(iter(sorted(folder.glob('*.mp4'))), None)
+    else:
+        name = '屏幕录制 2026-10-18 115851.mp4'
+        sample = WORKSPACE.parent / 'videos' / name
+        if not sample.is_file():
+            sample = WORKSPACE.parent / name
+    if sample is None or not sample.is_file():
+        raise RuntimeError('示例录像不存在；请设置 ROBOFISH_VISION_SAMPLES 为含 MP4 的目录')
+    return sample
 
 
 class VisionService:
@@ -91,11 +106,7 @@ class VisionService:
         with self.guard:
             if type(source) is int and 0<=source<=9:argument=str(source)
             elif source=='sample':
-                configured=os.environ.get('ROBOFISH_VISION_SAMPLES')
-                if configured:sample=next(iter(sorted(Path(configured).glob('*.mp4'))),None)
-                else:sample=WORKSPACE.parent/'屏幕录制 2026-10-18 115851.mp4'
-                if not sample or not sample.is_file():raise RuntimeError('指定的鱼体训练录像不存在')
-                argument=str(sample)
+                argument=str(sample_video())
             else:raise ValueError('无效视觉源')
             if self.process and self.process.poll() is None:
                 if argument!=self.source or (str(model) if model else '')!=self.model:raise RuntimeError('请先停止视觉，再应用新的相机或模型参数')

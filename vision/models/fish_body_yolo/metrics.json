@@ -1,25 +1,27 @@
 {
-  "val": {
-    "metrics/precision(B)": 0.9918172401470747,
-    "metrics/recall(B)": 1.0,
-    "metrics/mAP50(B)": 0.995,
-    "metrics/mAP50-95(B)": 0.55605,
-    "fitness": 0.55605
+  "checkpoint": "vision/models/fish_body_yolo/best.pt",
+  "checkpoint_sha256": "e68ec1c92d3495c21204450bba808029144a8ea8e61e69b67a9789375135a9e8",
+  "evaluation": {
+    "new_holdout": {
+      "metrics/precision(B)": 0.9014908804124867,
+      "metrics/recall(B)": 0.84,
+      "metrics/mAP50(B)": 0.9000732804783149,
+      "metrics/mAP50-95(B)": 0.4793121885742023,
+      "fitness": 0.4793121885742023
+    },
+    "old_holdout": {
+      "metrics/precision(B)": 0.9706410371433769,
+      "metrics/recall(B)": 1.0,
+      "metrics/mAP50(B)": 0.995,
+      "metrics/mAP50-95(B)": 0.5484015873015873,
+      "fitness": 0.5484015873015873
+    }
   },
-  "test": {
-    "metrics/precision(B)": 0.9947590217353925,
-    "metrics/recall(B)": 1.0,
-    "metrics/mAP50(B)": 0.995,
-    "metrics/mAP50-95(B)": 0.6023299019607843,
-    "fitness": 0.6023299019607843
-  },
-  "checkpoint": "C:\\Users\\rlyoulo\\Desktop\\SAKANA\\RobotFish-ESP-IDF\\vision\\fish_body_yolo\\best.pt",
-  "checkpoint_sha256": "ae165099153b8fac0db3d1833800801d111990fa0137e8d8cab6f81963114fb6",
   "counts": {
-    "train_unique": 60,
-    "train_augmented": 263,
-    "val": 12,
-    "test": 13
+    "train": 329,
+    "old_val": 12,
+    "new_holdout": 25,
+    "old_holdout": 13
   },
-  "limitation": "Only the specified video. Temporal holdouts and synthetic stress tests; cross-scene performance unverified."
+  "limitation": "Small same-scene holdouts; old strict-localization metric regressed. No closed-loop acceptance."
 }

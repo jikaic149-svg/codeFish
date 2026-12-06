@@ -109,7 +109,7 @@ def environment(idf=False, vision_device=None):
     if vision_device not in ('auto', 'cpu', 'cuda'):
         raise ValueError('视觉设备必须为 auto、cpu 或 cuda')
     configured = env.get('ROBOFISH_VISION_PYTHON')
-    vision_python = Path(configured) if configured else LOCAL_VISION_PYTHON
+    vision_python = (ROOT / configured).resolve() if configured else LOCAL_VISION_PYTHON
     # Old portable editor terminals still export the bundled CPU interpreter.
     if vision_python.resolve() == PYTHON.resolve():
         configured = None
@@ -463,7 +463,7 @@ def host(action, extra, env):
     browser_env = dict(env, ROBOFISH_BROWSER_EXE=str(browser), ROBOFISH_BROWSER_ROOT=str(ROOT),
         ROBOFISH_BROWSER_ARGS=subprocess.list2cmdline([
             '--user-data-dir=' + str(STATE / 'browser'), '--no-first-run', '--no-default-browser-check',
-            *(['--disable-gpu'] if env['ROBOFISH_VISION_PYTHON'] == str(PYTHON) else []),
+            *(['--disable-gpu'] if env.get('ROBOFISH_VISION_PYTHON', str(PYTHON)) == str(PYTHON) else []),
             '--disable-background-mode', '--enable-logging', '--log-level=2',
             '--log-file=' + str(log_path), 'http://127.0.0.1:' + env['ROBOFISH_HOST_PORT'] + '/']))
     # Let the Windows desktop own the browser instead of the short-lived debug/terminal process.
@@ -536,6 +536,8 @@ def main():
 
 
 if __name__ == '__main__':
+    if not PYTHON.is_file() or not (PROJECT / 'upper/launch.py').is_file():
+        raise SystemExit('此脚本仅用于生成后的便携包；源码上位机请运行 upper/start.cmd，固件编译请运行 build.ps1。')
     sys.stdout.reconfigure(encoding='utf-8')
     sys.stderr.reconfigure(encoding='utf-8')
     action = sys.argv[1] if len(sys.argv) > 1 else 'operation'

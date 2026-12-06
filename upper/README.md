@@ -4,6 +4,8 @@
 
 双击 `start.cmd`，或在本目录运行 `python -B launch.py`，打开 `http://127.0.0.1:8766/`。新服务身份为 `robotfish-local`，独立于旧工作站的 8765；不会结束其他目录或其他程序的进程。可用 `ROBOFISH_HOST_PORT` 同时调整启动器与服务端口。
 
+源码入口使用已安装的 `py -3`（没有 `py` 时使用 `python`），以脚本自身目录定位 `launch.py`，不依赖双击／终端的工作目录，也不要求工程上级存在 `runtime/` 或 `portable.py`。`tools/portable.py`、`tools/portable_training.py` 是便携包构建模板，只能在生成后的包内运行；打包器会为交付包生成独立启动脚本。移动源码目录不会同时搬移 Python、OpenOCD、VS Code 等外部已安装环境。
+
 目录分层：`src/` 保存 Python 后台，`web/` 保存 HTML／JS／CSS；`tests/`、`tools/`、`logs/` 分别用于保留测试、开发工具和运行日志。根 `launch.py`、`start.cmd`、`stop.cmd` 入口不变。以下未注明工作目录的工具命令在 `upper/` 内执行；当前项目进度先读根 [process.md](../process.md)。
 
 本版源码服务修订为 `workstation-37-layout`，目录迁移时同步更新服务修订，防止启动器复用仍按旧路径读资源的后台；控制算法不变。当前配套固件为 `2.7.7-steering-priority`，包含实测推进前馈所需的尾攻角循迹分配；旧固件需升级后再启动新循迹。连接 LoRa 串口后可独立手动控制，无需 Wi-Fi；连接机器鱼 Wi-Fi 后自动识别地址并建立控制连接。同目录旧版后台占用端口时，启动器核对服务身份和目录，沿用未导出数据确认和原退出保护，再启动新版；同版本则复用，不重复启动。仅刷新浏览器不能更新已运行的 Python 后台；重新打开启动器可以载入新版本，电脑网络无需切换。本次未自动重启已有后台、烧录固件或发送实鱼目标。
@@ -56,7 +58,9 @@ RobotFish 前台遥测按约 100 ms（目标 10 Hz）请求，慢请求完成后
 
 点击开始／停止CSV采样记录独立角度、X/Y、IMU与原生PID／执行器指令，导出CSV及包含各次标定的JSON；“采样与测试图文件”打开 `build/records/vision`。录像保存完整原图叠加与同步数据，文件正常结束后才标为已保存。正常停止视觉会收尾CSV和MP4，异常退出或磁盘错误不显示完整保存成功。
 
-视觉使用本机已有 `D:/python/venvs/yolo/ultralytics/8.4.118/Scripts/python.exe`，可通过 `ROBOFISH_VISION_PYTHON` 指定已有 OpenCV／NumPy／Flask／Pillow 环境。回放默认读取工程同级的 `屏幕录制 2026-10-18 115851.mp4`，可用 `ROBOFISH_VISION_SAMPLES` 指定测试目录。
+视觉使用本机已有 `D:/python/venvs/yolo/ultralytics/8.4.118/Scripts/python.exe`，可通过 `ROBOFISH_VISION_PYTHON` 指定已有 OpenCV／NumPy／Flask／Pillow 环境。回放默认读取工程同级 `videos/屏幕录制 2026-10-18 115851.mp4`，兼容旧的同级文件位置；可用 `ROBOFISH_VISION_SAMPLES` 指定含 MP4 的测试目录。该录像不随源码交付。
+
+`ROBOFISH_WORKSPACE` 相对于源码工程根目录解析；`ROBOFISH_VISION_PYTHON`、`ROBOFISH_VISION_SAMPLES`、`ROBOFISH_OPENOCD_HOME`、`ROBOFISH_CODE`、`ROBOFISH_FLASH_HOME`、`ROBOFISH_IDF_PYTHON` 的相对路径均以工作区根目录为基准，绝对路径仍有效。直接运行视觉入口时，标定默认读取 `vision/configs/`，录像默认写入 `build/records/vision/`，不改变调用方工作目录。
 
 原来的“场地标定”直接完成四点透视，无需切换工作模式。当前实验按用户指定采用 4×2 米设定值；依次点击左上、右上、右下、左下，四边形映射到矩形坐标 `(0,0)、(4,0)、(4,2)、(0,2)`，原点在左上，x 向右、y 向下。矩阵自动保存到 `vision/configs/pool_calibration.local.json`；下次输入源、分辨率一致时自动加载，相机挪动后重新标定。尺寸标为 configured，不冒充实测值。重新标定清空视觉鱼头零位，需要重新点头；自动循迹会退出并请求全停，纯观测模式下不改变已发送目标。
 

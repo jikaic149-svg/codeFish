@@ -10,13 +10,14 @@ import sys
 import time
 
 ROOT=Path(__file__).resolve().parents[2]
-sys.path.insert(0,str(ROOT/'vision/src'))
+sys.path[:0]=[str(ROOT/'vision/src'),str(ROOT/'upper/src')]
 import cv2
 import numpy as np
 import torch
 from observer_runtime import ObserverSession
 from pool_perspective import PoolPerspective
 from web_runtime import WebBridge
+from vision_service import sample_video
 
 
 def summary(values):
@@ -30,8 +31,7 @@ def main():
     output=ROOT/'build/checks/host-vision/heading-observer/profile';output.mkdir(parents=True,exist_ok=True)
     for name,key in [('ultralytics','YOLO_CONFIG_DIR'),('matplotlib','MPLCONFIGDIR')]:
         folder=output/name;folder.mkdir(exist_ok=True);os.environ[key]=str(folder)
-    samples=os.environ.get('ROBOFISH_VISION_SAMPLES')
-    source=next(iter(sorted(Path(samples).glob('*.mp4')))) if samples else ROOT.parent/'屏幕录制 2026-10-18 115851.mp4'
+    source=sample_video()
     model=ROOT/'vision/models/fish_body_yolo/best.pt'
     os.environ.update(ROBOFISH_PARENT_TOKEN='offline-profile',ROBOFISH_VISION_TOKEN='offline-profile')
     bridge=WebBridge(observer=True) # deliberately not started: no telemetry or HTTP threads

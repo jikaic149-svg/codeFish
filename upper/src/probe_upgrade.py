@@ -4,10 +4,11 @@ from pathlib import Path
 from urllib.request import Request,build_opener,HTTPCookieProcessor,ProxyHandler
 import robotfish
 from device_client import display_host
+from tooling import project_path
 
-ROOT=Path(os.environ.get('ROBOFISH_FLASH_HOME',Path(__file__).resolve().parents[2]/'embedding/s3/tools'))
+ROOT=project_path(os.environ.get('ROBOFISH_FLASH_HOME','embedding/s3/tools'))
 sys.path.insert(0,str(ROOT))
-PYTHON=os.environ.get('ROBOFISH_IDF_PYTHON','D:/ESP32/.espressif/python_env/idf5.3_py3.13_env/Scripts/python.exe')
+PYTHON=str(project_path(os.environ.get('ROBOFISH_IDF_PYTHON','D:/ESP32/.espressif/python_env/idf5.3_py3.13_env/Scripts/python.exe')))
 TEMP=None
 ticket=None
 PACKAGE=None
@@ -15,6 +16,10 @@ binary=None
 package_format=None
 
 def command(*args):
+    if not Path(PYTHON).is_file():
+        raise ValueError('找不到升级 Python；请设置 ROBOFISH_IDF_PYTHON')
+    if not Path(args[0]).is_file():
+        raise ValueError('旧探针签名工具未随源码提供；请设置 ROBOFISH_FLASH_HOME 指向含 rlyou_release.py 的目录')
     r=subprocess.run([PYTHON,*map(str,args)],capture_output=True,text=True,encoding='utf-8',errors='replace',
                      timeout=180,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
     if r.returncode:raise ValueError((r.stdout+'\n'+r.stderr)[-1800:])

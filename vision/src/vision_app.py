@@ -2,6 +2,7 @@ import csv
 import json
 import math
 import os
+from pathlib import Path
 import queue
 import socket
 import sys
@@ -54,12 +55,12 @@ if RUNTIME_DIR not in sys.path:
     sys.path.insert(0, RUNTIME_DIR)
 from vision_protocol import pack_vision_udp_frame
 
-# ============= 设置工作目录（带路径安全回退） =============
+# Paths are anchored to the source tree without changing the caller's cwd.
 PREFERRED_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WORK_DIR = PREFERRED_DIR
-if not os.path.exists(WORK_DIR):
-    os.makedirs(WORK_DIR)
-os.chdir(WORK_DIR)
+_project = Path(PREFERRED_DIR).parent
+CONFIG_DIR = (_project / os.environ.get('ROBOFISH_VISION_CONFIG', 'vision/configs')).resolve()
+RECORD_DIR = str((_project / os.environ.get('ROBOFISH_VISION_OUTPUT', 'build/records/vision')).resolve())
 
 # 核心提速秘籍：禁用 OpenCV MSMF 后端的硬件转换功能
 os.environ["OPENCV_VIDEOIO_MSMF_ENABLE_HW_TRANSFORMS"] = "0"
@@ -124,13 +125,13 @@ MARKER_BL = 3
 # ==============================================================================
 # [配置区] OpenCV 仿生鱼检测
 # ==============================================================================
-MARKER_PROFILE_PATH = os.path.join(WORK_DIR, "marker_profile.local.json")
+MARKER_PROFILE_PATH = str(CONFIG_DIR / "marker_profile.local.json")
 MODEL_PATH = os.path.join(PREFERRED_DIR, 'models', 'fish_body_yolo', 'best.pt')
 TURN_CALIBRATION_PATH = os.path.join(
-    WORK_DIR, "turn_calibration.local.json"
+    str(CONFIG_DIR), "turn_calibration.local.json"
 )
 POOL_CALIBRATION_PATH = os.path.join(
-    WORK_DIR, "pool_calibration.local.json"
+    str(CONFIG_DIR), "pool_calibration.local.json"
 )
 
 # ==============================================================================
@@ -1052,6 +1053,7 @@ from video_recorder import AsyncVideoRecorder
 # 主函数
 # ==============================================================================
 def main():
+    Path(RECORD_DIR).mkdir(parents=True, exist_ok=True)
     print("\n" + "=" * 60)
     print("YOLO 鱼体检测 + IMU yaw + 串级路径控制正在启动...")
     print(f"工作目录: {os.path.abspath(WORK_DIR)}")

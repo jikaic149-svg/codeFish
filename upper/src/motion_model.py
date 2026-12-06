@@ -41,8 +41,11 @@ def allocator():
         library_path=Path(__file__).with_name('motion_model.dll')
         root=Path(__file__).resolve().parents[2]
         if _needs_rebuild(library_path,_allocator_sources(root)):
+            builder=root/'upper/tools/build_pc_motion_model.py'
+            if not builder.is_file():
+                raise RuntimeError('旧 STM32 仿真模型未随源码提供；现有 ESP32 离线仿真请使用 tools/simulate_coupled_tracking.py')
             subprocess.run([sys.executable,'-B','-X','utf8',
-                            str(root/'upper/tools/build_pc_motion_model.py')],cwd=root,check=True)
+                            str(builder)],cwd=root,check=True)
         library=ctypes.CDLL(str(library_path))
         function=library.rf_pc_allocate_brake
         function.argtypes=[ctypes.c_int,ctypes.c_float,ctypes.c_float,ctypes.c_float,

@@ -1,7 +1,7 @@
 """Start the local RobotFish service if needed, then open the UI in the browser.
 
-Designed to be launched by pythonw.exe through start.cmd, so it must never
-require a console. Failures surface as a Windows message box with the tail of
+Supports console Python and pythonw.exe, so it must never require a console.
+Windowless failures surface as a Windows message box with the tail of
 server.log, because a silent failure here looks identical to "nothing happened".
 """
 from collections import deque
@@ -51,8 +51,7 @@ def log_tail(lines=8):
 def spawn():
     LOG.parent.mkdir(parents=True,exist_ok=True)
     LOG.touch(exist_ok=True)
-    # sys.executable is pythonw.exe when started from start.cmd, so the child
-    # inherits a windowless interpreter. File handles keep it alive after exit.
+    # Use the launcher's interpreter; file handles keep the child alive after exit.
     with LOG.open('a', encoding='utf-8') as sink:
         return subprocess.Popen(
             [sys.executable, str(ROOT / 'src/server.py')], cwd=ROOT,

@@ -12,6 +12,8 @@ def main():
     parser.add_argument('--batch', type=int, default=2)
     args = parser.parse_args()
     root = Path(__file__).resolve().parent
+    if not (root / 'project/vision/models/fish_body_yolo/best.pt').is_file() or not (root / 'datasets/fish/dataset.yaml').is_file():
+        parser.error('此入口仅用于生成后的便携包，需要包内 project/ 和 datasets/；不能直接从源码 tools/ 运行。')
     from ultralytics import YOLO
     from ultralytics.utils import SETTINGS
     settings = {'datasets_dir': str(root / 'datasets'), 'runs_dir': str(root / 'state/training'),

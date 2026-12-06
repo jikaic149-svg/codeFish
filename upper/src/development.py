@@ -12,7 +12,7 @@ import re
 import xml.etree.ElementTree as ET
 from urllib.parse import urlencode
 
-from tooling import WORKSPACE
+from tooling import WORKSPACE, project_path
 ROOT=WORKSPACE
 TASKS={'connect','stop','pause','continue','step-over','step-in','step-out','restart','flash-plan','flash',
        'open-source','open-waveform','open-settings','threads','stack','scopes','locals',
@@ -30,7 +30,7 @@ def descriptor():
     pointer=ROOT/'build/workstation/ember-host.json'
     try:
         location=json.loads(pointer.read_text(encoding='utf-8'))['descriptorPath']
-        value=json.loads(Path(location).read_text(encoding='utf-8'))
+        value=json.loads(project_path(location).read_text(encoding='utf-8'))
     except (OSError,ValueError,KeyError):
         raise DevelopmentError('EmberProbe宿主未连接，请启动VS Code中的本项目')
     if value.get('host')!='127.0.0.1' or os.path.normcase(str(Path(value.get('workspace','')).resolve()))!=os.path.normcase(str(ROOT.resolve())) or type(value.get('port')) is not int or not 1<=value['port']<=65535:
@@ -66,7 +66,7 @@ def active():
 
 
 def start_host():
-    executable=Path(os.environ.get('ROBOFISH_CODE',r'D:\Microsoft VS Code\Code.exe'))
+    executable=project_path(os.environ.get('ROBOFISH_CODE',r'D:\Microsoft VS Code\Code.exe'))
     if not executable.is_file():raise DevelopmentError('找不到VS Code，请配置本机调试宿主')
     environment=os.environ.copy()
     environment.pop('ELECTRON_RUN_AS_NODE',None)
