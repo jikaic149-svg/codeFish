@@ -27,11 +27,35 @@
     "max_curve_heading_deg": 22.0,
     "cross_track_filter_s": 0.35,
     "heading_reference_rate_deg_s": 35.0,
-    "desired_turn_radius_m": 0.6,
+    "desired_turn_radius_m": 0.68,
     "path_smoothing_offset_m": 0.15,
     "curve_speed_ratio": 0.4166666666666667,
-    "cruise_speed_mps": 0.07,
+    "cruise_speed_mps": 0.155,
     "min_speed_mps": 0.04
+  },
+  "phase1_guidance": {
+    "enabled": true,
+    "adaptive_rounding": true,
+    "min_turn_radius_m": 0.5,
+    "straight_speed_mps": 0.155,
+    "curve_speed_mps": 0.085,
+    "decouple_curvature_per_m": 0.34,
+    "prop_cut_lookahead_m": 0.13,
+    "decouple_heading_deg": 23.0,
+    "decouple_cross_track_m": 0.14,
+    "reverse_decel_mps2": 0.03,
+    "heading_lookahead_s": 2.6,
+    "lookahead_speed_min_mps": 0.07,
+    "lookahead_speed_max_mps": 0.13
+  },
+  "planar_kf": {
+    "enabled": true,
+    "accel_sigma_mps2": 0.42,
+    "meas_sigma_m": 0.008,
+    "nis_threshold": 11.83,
+    "max_predict_s": 0.4,
+    "imu_yaw_std_deg": 3.0,
+    "reacquire_frames": 2
   },
   "curve_speed": {
     "enabled": false,

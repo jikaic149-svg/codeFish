@@ -58,12 +58,14 @@ def normalize(raw, host, elapsed_ms=0):
            'receive_errors': number(sensor.get('receive_errors'))}
     feedback = raw.get('attitude_control', {})
     preview=feedback.get('tilt_preview') or {}
-    feedback_age = number(feedback.get('age_ms'))
-    if feedback_age is not None:
-        feedback_age += max(0, elapsed_ms)
+    local_age = number(feedback.get('age_ms'))
+    feedback_age = local_age + max(0, elapsed_ms) if local_age is not None and local_age >= 0 else local_age
     maximum_age = number(feedback.get('maximum_age_ms'))
-    feedback_valid = feedback.get('body_valid') is True and feedback_age is not None and maximum_age is not None and 0 <= feedback_age <= maximum_age
+    device_valid = feedback.get('body_valid') is True and local_age is not None and maximum_age is not None and 0 <= local_age <= maximum_age
+    feedback_valid = device_valid and feedback_age <= maximum_age
     stabilizer = dict(supported=raw.get('attitude_control_supported') is True,
+        device_age_ms=local_age, device_heading_valid=device_valid and feedback.get('heading_valid') is True,
+        device_yaw_cw_deg=number(feedback.get('body_yaw_deg')) if device_valid and feedback.get('heading_valid') is True else None,
         yaw_pid_supported=feedback.get('yaw_pid_supported') is True,
         heading_target_supported=feedback.get('heading_target_supported') is True,
         heading_tail_guidance_supported=raw.get('heading_tail_guidance_supported') is True,

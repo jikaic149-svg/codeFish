@@ -29,12 +29,12 @@ function suspendControl(error){
 }
 function loseControl(error){suspendControl(error);wifiArmed=false;controlSuspended=false;diagnosticEvent('control_link',{message:'session_lost',code:error?.code});}
 async function recoverControl(view,epoch){
-  if(!wifiArmed||!controlSuspended||recoveryPending||recoveryAttempts>=3||Date.now()<recoveryAt||view.control?.session_confirmed===false)return;
+  if(view.vision_active||!wifiArmed||!controlSuspended||recoveryPending||recoveryAttempts>=3||Date.now()<recoveryAt||view.control?.session_confirmed===false)return;
   if(!view.control?.connected||view.control.session!==controlSession)return;
   const session=controlSession;recoveryPending=true;recoveryAttempts++;
   robotText('robot-command-result','连接已恢复，正在确认全停；旧操作不会续发');
   try{
-    const result=await queueControl(()=>session!==controlSession||epoch!==stationEpoch?{skipped:true}:service('station/control',{action:'stop',session,sequence:++controlSequence,client_id:controlClientId}));
+    const result=await queueControl(()=>session!==controlSession||epoch!==stationEpoch?{skipped:true}:service('station/control',{action:'recovery_stop',session,sequence:++controlSequence,client_id:controlClientId,manual_epoch:view.manual_epoch}));
     if(result.skipped||session!==controlSession||epoch!==stationEpoch)return;
     if(result.accepted!==true||result.session!==session){const error=Error('全停尚未确认，继续等待连接验证');error.retryable=true;error.code='stop_unconfirmed';throw error;}
     syncManualEpoch(result.manual_epoch);clearControlInputs();controlSuspended=false;recoveryAttempts=0;
@@ -287,17 +287,18 @@ function renderRobotSession(){
   }
   applyDeviceProfile();
 }
-async function pollIdentity(){
+async function pollIdentity(bind=false){
+  if(robotState?.vision_active)return;
   if(identityPending||autoConnectPending)return;const host=robotHost(),epoch=identityEpoch;
   if(stationMode==='simulation'){robotIdentity=null;renderRobotSession();return;}
   if(!host){robotIdentity=null;renderRobotSession();return;}
   identityPending=true;
-  try{const reply=await service('device/identity?host='+encodeURIComponent(host));if(epoch===identityEpoch){robotIdentity=reply;if(isRobotFish()&&robotfishBoundHost!==host){robotfishBoundHost=host;await switchStationMode(stationMode);}}}
+  try{const reply=await service('device/identity?host='+encodeURIComponent(host));if(epoch===identityEpoch){robotIdentity=reply;if(bind&&!robotState?.vision_active&&isRobotFish()&&robotfishBoundHost!==host){robotfishBoundHost=host;await switchStationMode(stationMode);}}}
   catch(e){if(epoch===identityEpoch){robotText('robot-login-state',e.message);}}
   finally{identityPending=false;renderRobotSession();}
 }
 async function autoConnect(force=false){
-  if(location.protocol==='file:'||autoConnectPending||modePending||stationMode==='simulation'||(!force&&autoConnectAttempted))return;
+  if(location.protocol==='file:'||autoConnectPending||modePending||stationMode==='simulation'||(!force&&(autoConnectAttempted||robotState?.vision_active)))return;
   autoConnectPending=true;autoConnectError='';const epoch=identityEpoch;
   robotText('robot-login-state','正在自动查找并连接机器鱼…');
   try{
@@ -333,7 +334,16 @@ async function autoConnect(force=false){
 async function pollRobot(){
   if(location.protocol==='file:'||robotPending)return;
   clearTimeout(robotTimer);robotPending=true;const epoch=stationEpoch,started=performance.now();
-  try{const view=await service('station');if(epoch!==stationEpoch)return;syncManualEpoch(view.manual_epoch);robotState=view;stationMode=view.mode||stationMode;$('station-mode').value=stationMode;robotError='';robotSeen=Date.now();robotFailures=0;
+  try{const view=await service('station');if(epoch!==stationEpoch)return;syncManualEpoch(view.manual_epoch);robotState=view;stationMode=view.mode||stationMode;$('station-mode').value=stationMode;robotError='';robotSeen=view.checked_at*1000;robotFailures=0;
+    if(view.vision_active&&view.firmware==='robotfish'&&view.control?.connected&&view.control.session_confirmed){
+      // Reattach a refreshed page to the existing station. No discovery, login or motion.
+      if(!wifiArmed){controlSession=view.control.session;wifiArmed=true;clearControlInputs();}
+      if(!isRobotFish()||robotfishBoundHost!==view.host){
+        robotIdentity={firmware:view.firmware,host:view.host,lora_protocol:view.diagnostics?.lora_protocol};
+        robotfishBoundHost=view.host;$('robot-host').value=view.host;
+      }
+      autoConnectAttempted=true;
+    }
     if(wifiArmed&&view.firmware==='robotfish'){
       if(view.control?.session_confirmed!==false&&(!view.control?.connected||view.control.session!==controlSession)){
         if(loraControlReady()){wifiArmed=false;controlSuspended=false;}else loseControl({message:'控制会话已变化，请重新连接控制',code:'control_session_changed'});
@@ -436,7 +446,7 @@ $('lora-open-settings').onclick=()=>{go('network');$('lora-config').scrollIntoVi
 $('station-mode').onchange=e=>switchStationMode(e.target.value);
 $('robot-login').onclick=()=>robotLogin();$('login-saved').onclick=()=>robotLogin(true);$('robot-refresh').onclick=()=>{autoConnectAttempted=false;autoConnect();};
 $('forget-key').onclick=async()=>{try{autoConnectAttempted=true;identityEpoch++;await stopControl();wifiArmed=false;await service('device/forget',{host:robotHost()});robotIdentity=null;robotText('robot-login-state','已退出并删除该设备的本机密钥');await pollIdentity();}catch(error){toast(error.message);}};
-let hostTimer;$('robot-host').addEventListener('input',()=>{identityEpoch++;autoConnectAttempted=true;stopControl().finally(()=>{wifiArmed=false;robotIdentity=null;clearTimeout(hostTimer);hostTimer=setTimeout(pollIdentity,400);renderRobotSession();});});
+let hostTimer;$('robot-host').addEventListener('input',()=>{identityEpoch++;autoConnectAttempted=true;stopControl().finally(()=>{wifiArmed=false;robotIdentity=null;clearTimeout(hostTimer);hostTimer=setTimeout(()=>pollIdentity(true),400);renderRobotSession();});});
 $('robot-control-mode').onchange=e=>configureControl('mode',Number(e.target.value));
 $('robot-attitude-enabled').onchange=e=>configureControl('attitude',e.target.checked);
 let headingRequestPending=false;
@@ -486,7 +496,6 @@ $('robot-sim-fault').onchange=async event=>{try{robotState=await service('statio
 setInterval(()=>{if(manualControlReady())pumpTarget();},75);
 setInterval(()=>{if(!document.hidden&&state.page==='overview')renderImu();},100);
 setInterval(()=>{if(!document.hidden){requestRobotRender();if(state.page==='network')pollIdentity();}},4000);
-renderRobot();pollRobot();pollRadioStatus();refreshRadioPorts();
+renderRobot();pollRobot().then(()=>autoConnect());pollRadioStatus();refreshRadioPorts();
 setInterval(()=>pollRadioStatus(),500);
-setTimeout(()=>autoConnect(),0);
 setInterval(()=>{if(!document.hidden&&!autoConnectAttempted&&!wifiArmed)autoConnect();},4000);

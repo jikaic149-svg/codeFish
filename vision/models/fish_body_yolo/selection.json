@@ -1,12 +1,18 @@
 {
-  "selected_experiment": "yolov8n-960-incremental-20261206",
-  "source_checkpoint": "vision/experiments/fish_body_yolo/runs/yolov8n-960-incremental-20261206/train/weights/best.pt",
-  "checkpoint_sha256": "e68ec1c92d3495c21204450bba808029144a8ea8e61e69b67a9789375135a9e8",
-  "last_checkpoint_sha256": "73f56e78efbf1cb55393140ab4f735396014ec6cdce15361ce3d913aeda27fb7",
-  "previous_checkpoint_sha256": "ae165099153b8fac0db3d1833800801d111990fa0137e8d8cab6f81963114fb6",
-  "backup": "vision/models/fish_body_yolo/archive/ae165099153b8fac",
-  "deployed_utc": "2026-12-06T12:02:35.718467+00:00",
-  "reason": "User requested the latest reviewed incremental best.pt, not the final-epoch last.pt.",
+  "selected_experiment": "yolov8n-960-hardcases-20261209",
+  "source_checkpoint": "vision/experiments/fish_body_yolo/runs/yolov8n-960-hardcases-20261209/train/weights/best.pt",
+  "checkpoint_sha256": "a694810132aaaf76cfe4f0bd56889492456896e0cbbd20d232e878553ffd71df",
+  "last_checkpoint_sha256": "af02486947d59173da246ca7633b752db452c772990534157d1e01a774809c67",
+  "previous_checkpoint_sha256": "e68ec1c92d3495c21204450bba808029144a8ea8e61e69b67a9789375135a9e8",
+  "backup": "vision/models/fish_body_yolo/archive/e68ec1c92d3495c2",
+  "deployed_utc": "2026-12-09T10:51:39.048275+00:00",
+  "reason": "User explicitly requested replacement after reviewed human-hardcase training.",
   "preprocessing": "none",
-  "restart_required": true
+  "imgsz": 960,
+  "confidence": 0.25,
+  "best_epoch": 8,
+  "actual_epochs": 16,
+  "restart_required": true,
+  "services_restarted": false,
+  "live_reload_verified": false
 }

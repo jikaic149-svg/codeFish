@@ -45,7 +45,7 @@ class WebBridge:
             with self.guard:return {'ready':'raw' in self.frames,'result_ready':'result' in self.frames,'frame_time':self.frame_time,
                 'frame_age_ms':int((time.time()-self.frame_time)*1000) if self.frame_time else None,
                 'width':self.width,'height':self.height,'result':self.result,'last_task':self.last_task,
-                'cruise_speed_mps': self.cruise_speed_mps,'client_revision':'yolo-s3-heading-1',
+                'cruise_speed_mps': self.cruise_speed_mps,'client_revision':'yolo-s3-heading-2',
                 'heading_model':'calibrated_imu_yaw','control_mode':3,'yaw_owner':'S3','recording':recording_status(),**self.metadata}
         @self.app.get('/frame/<kind>')
         def frame(kind):
@@ -239,7 +239,7 @@ class WebBridge:
                 'sample_time':timestamp,'alignment':'frame_time_interpolated','alignment_span_s':gap}
 
     def parent(self,body):
-        if self.observer and not self.control_enabled:raise RuntimeError('请先明确启动自动循迹')
+        if self.observer and not self.control_enabled and body.get('task')!='stop':raise RuntimeError('请先明确启动自动循迹')
         connection=http.client.HTTPConnection('127.0.0.1',int(os.environ.get('ROBOFISH_PARENT_PORT','8765')),timeout=2)
         try:
             if body.get('task')=='prepare':
@@ -247,9 +247,9 @@ class WebBridge:
                 # its capability with GET before sending any prepare command.
                 connection.request('GET','/api/health')
                 response=connection.getresponse();health=json.loads(response.read(65536))
-                if response.status!=200 or health.get('vision_control_mode')!=3 or health.get('vision_client_revision')!='yolo-s3-heading-1':
+                if response.status!=200 or health.get('vision_control_mode')!=3 or health.get('vision_client_revision')!='yolo-s3-heading-2':
                     raise RuntimeError('后台仍是旧版本：请用 start.cmd --restart 重启上位机。未发送模式切换或循迹启动')
-                body={**body,'client_revision':'yolo-s3-heading-1'}
+                body={**body,'client_revision':'yolo-s3-heading-2'}
             connection.request('POST','/api/vision/control',json.dumps(body),
                 {'Content-Type':'application/json','Origin':'http://127.0.0.1:'+os.environ.get('ROBOFISH_PARENT_PORT','8765'),
                  'X-AmphiLink-Token':self.parent_token})
@@ -263,8 +263,13 @@ class WebBridge:
 
 class WorkstationComm:
     """PC owns visual guidance/speed; each yaw setpoint is executed on S3."""
+    @staticmethod
+    def _pause_limit(reason):
+        # Only delayed PC telemetry gets a longer mission (not motion) lifetime.
+        return 1.0 if reason=='imu_stale' else .25
+
     def __init__(self,bridge,*,start_sender=True,**unused):
-        self.bridge=bridge;self._udp_lock=threading.Lock();self._wire_lock=threading.Lock()
+        self.bridge=bridge;self._udp_lock=threading.Lock();self._wire_lock=threading.RLock()
         self._udp_latest=None;self._udp_latest_t=0.;self._stop=threading.Event()
         self.session='vision-'+uuid.uuid4().hex;self.sequence=0;self.last_error='';self.last_ack=0.
         self.last_error_code=None;self.last_round_trip_ms=None
@@ -294,12 +299,16 @@ class WorkstationComm:
                 self.last_error=str(error);self.last_error_code=getattr(error,'code',None);return None
 
     def send_latest(self):
+        # Select the setpoint after acquiring the wire, never queue an old one behind a STOP.
+        with self._wire_lock:self._send_current()
+
+    def _send_current(self):
         with self._udp_lock:
             target=self._udp_latest;updated=self._udp_latest_t
             paused_at=self.paused_at;pause_reason=self.pause_reason;pause_stop_sent=self._pause_stop_sent
         if not self.authorized:return
         if paused_at is not None:
-            if time.monotonic()-paused_at>.25:self.stop_now(pause_reason);return
+            if time.monotonic()-paused_at>self._pause_limit(pause_reason):self.stop_now(pause_reason);return
             if pause_stop_sent:return
             result=self._call('stop',require_authorized=True)
             if result is not None:
@@ -310,6 +319,9 @@ class WorkstationComm:
         elif time.monotonic()-updated>.25:self.stop_now('observation_expired');return
         elif target['brake']:
             result=self._call('stop',require_authorized=True)
+        elif time.time()>target['yaw_expires_at']:
+            if self.pause_tracking('imu_stale'):self._send_current()
+            return
         else:
             result=self._call('heading',{'heading_cw_deg':target['heading_cw_deg'],'surge_pct':target['power_percent']})
         if result is None and self.authorized:
@@ -365,13 +377,14 @@ class WorkstationComm:
         if not target_valid:
             self.stop_now('invalid_heading_target');return None
         if not stopped and (not self.speed_loop.status['feedback_valid'] or not yaw_fresh):
-            reason=self.speed_loop.status['state'] if not self.speed_loop.status['feedback_valid'] else 'stale_imu'
+            reason=self.speed_loop.status['state'] if not self.speed_loop.status['feedback_valid'] else 'imu_stale'
             self.pause_tracking(reason);return None
         with self._udp_lock:paused_at=self.paused_at;pause_reason=self.pause_reason
-        if paused_at is not None and time.monotonic()-paused_at>.25:
+        if paused_at is not None and time.monotonic()-paused_at>self._pause_limit(pause_reason):
             self.stop_now(pause_reason);return None
         if stopped:power=0.
-        command={'heading_cw_deg':target_heading_cw_deg,'power_percent':power,'brake':bool(stopped)}
+        command={'heading_cw_deg':target_heading_cw_deg,'power_percent':power,'brake':bool(stopped),
+                 'yaw_expires_at':None if stopped else yaw_observed_at+CONTROL['feedback_max_age_s']}
         with self._udp_lock:
             if not self.authorized:return None
             self.pause_reason='';self.paused_at=None;self._pause_stop_sent=False
@@ -384,8 +397,8 @@ class WorkstationComm:
     def pause_tracking(self,reason):
         """Zero outputs for a brief observation gap, preserving path ownership.
 
-        The existing 250 ms observation deadline bounds recovery; repeated bad
-        frames never extend it. Manual stop and control takeover revoke ownership.
+        Repeated bad frames never extend the deadline. A sensor/vision fault
+        during telemetry delay tightens it immediately.
         """
         with self._udp_lock:
             if not self.authorized:return False
@@ -395,10 +408,12 @@ class WorkstationComm:
                 self.paused_at=self._heading_unavailable_since if reason=='heading_unavailable' else time.monotonic()
                 self.pause_reason=reason;self._pause_stop_sent=False
                 self.pause_count+=1;self.last_pause_reason=reason;self.last_pause_at=time.time()
+            elif self._pause_limit(reason)<self._pause_limit(self.pause_reason):
+                self.pause_reason=self.last_pause_reason=reason
             paused_at=self.paused_at;pause_reason=self.pause_reason
             self._udp_latest=None;self._udp_latest_t=0.
         self.speed_loop.reset(pause_reason)
-        if time.monotonic()-paused_at>.25:
+        if time.monotonic()-paused_at>self._pause_limit(pause_reason):
             self.stop_now(pause_reason);return False
         return True
 
@@ -423,7 +438,7 @@ class WorkstationComm:
 
     def stop_now(self,reason='user_stop'):
         was_authorized=self.authorized;self.stop_tracking(reason)
-        return self._call('stop') is not None if was_authorized else True
+        return self._call('stop',{'release':True}) is not None if was_authorized else True
 
     def send_command(self,command):
         if command in ('stop','emergency_stop'):return self.stop_now()

@@ -1,14 +1,14 @@
 # 黑色机器鱼 YOLO 检测模型
 
-当前 [best.pt](best.pt) 为2026-12-06增量训练交付模型 `yolov8n-960-incremental-20261206`，检测黑色机器鱼全身，包括鱼鳍和尾部；类别固定为 `0: fish`，输入960、默认置信度0.25。已按用户明确要求切换，保持所有入口的工程相对路径不变。
+当前 [best.pt](best.pt) 为2026-12-09人工难例强化模型 `yolov8n-960-hardcases-20261209`，检测完整机器鱼，包括鱼鳍和尾部；类别固定为 `0: fish`，输入960、默认置信度0.25。已按用户明确要求替换默认磁盘权重，保持所有入口的工程相对路径不变。
 
-继承旧robust-v3的已训练权重，完整保留旧263张训练视图并加入新两段录像审核后的66张，共329张；第三段25张仅最终校验，旧12张验证、旧13张回归保留。实际17轮早停，部署的是最佳第2轮 `best.pt`，不是最终第17轮 `last.pt`。SHA256：`e68ec1c92d3495c21204450bba808029144a8ea8e61e69b67a9789375135a9e8`。
+继承首轮曝光强化模型，保留329张审核训练视图及298张冻结明暗视图，加入用户确认的真实难例。43张人工标注按采集时间分为训练23、验证7、测试8、隔离5，集合间保留15秒隔离窗。共696张独立训练视图，难例加权后742个采样条目；验证为12张旧原图和7张新难例。实际16轮早停，部署最佳第8轮 `best.pt`，不是最终第16轮 `last.pt`。SHA256：`a694810132aaaf76cfe4f0bd56889492456896e0cbbd20d232e878553ffd71df`。
 
-新留出25张mAP50为90.01%，旧13张mAP50为99.50%，但旧mAP50-95由60.23%降至54.84%，仍有漏检／定位误差。完整数据与评估在工程 `vision/experiments/fish_body_yolo/runs/yolov8n-960-incremental-20261206/`。同场景小型留出不证明跨环境泛化或闭环循迹合格。
+固定置信度0.25、匹配IoU≥0.5时，历史新场景25张、旧13张、时间留出难例8张均检出；难例组有1个额外框。三组原生mAP50-95分别为0.5042、0.6069、0.5866。这些是同场景小样本结果，不是总体识别率或实鱼闭环验收。完整指标、数据边界和对比在工程 `vision/experiments/fish_body_yolo/runs/yolov8n-960-hardcases-20261209/`。
 
-旧best／last、旧指标、选择记录及本说明的旧版完整保存在 [archive/ae165099153b8fac](archive/ae165099153b8fac/)。[selection.json](selection.json)记录来源、哈希与备份；[metrics.json](metrics.json)保存当前模型结果。此次仅切换PT，未启用离线Gamma预处理，不能把误检4→1的Gamma实验结果当作当前配置结果。
+被替换的2026-12-06版best／last、指标、选择记录及本说明完整保存在 [archive/e68ec1c92d3495c2](archive/e68ec1c92d3495c2/)，备份文件已校验哈希；更早的robust-v3归档仍在 [archive/ae165099153b8fac](archive/ae165099153b8fac/)。[selection.json](selection.json)记录本次来源与备份，[metrics.json](metrics.json)保存当前结果。此次没有启用额外Gamma预处理，没有改变阈值、控制参数、服务或硬件。
 
-## 旧robust-v3优化与结果（历史，非当前增量模型指标）
+## 旧robust-v3优化与结果（历史，非当前难例模型指标）
 
 下述历史模型只使用 `SAKANA/屏幕录制 2026-10-18 115851.mp4`，SHA256为 `b47664d4d0621adf8bee890f2f2c314cf3337d166360612fb579a0e4e9a778d1`；当时的“当前模型”指已归档robust-v3。
 
@@ -43,8 +43,8 @@
 
 - [best.pt](best.pt)、[last.pt](last.pt)、[metrics.json](metrics.json)。
 - 本机生成的检测预览、视频、逐帧框坐标和完整训练目录不随 Git 上传。
-- 当前完整训练配置、曲线、标注与确认记录保留在本机 `vision/experiments/fish_body_yolo/runs/yolov8n-960-incremental-20261206/`。
-- 旧robust-v3运行跟踪视频在 `../../../build/checks/host-vision/yolo-imu/runtime_tracking.mp4`（相对本文件）：1741 帧由 YOLO 确认，4 帧由相邻帧光流实测补齐，1745 帧均保留位置，轨迹 ID 为 1。该历史统计不是当前增量模型验收，也不是逐帧准确率。
+- 当前训练配置、曲线、冻结数据和确认来源见本机 `vision/experiments/fish_body_yolo/runs/yolov8n-960-hardcases-20261209/` 的manifest和README。
+- 旧robust-v3运行跟踪视频在 `../../../build/checks/host-vision/yolo-imu/runtime_tracking.mp4`（相对本文件）：1741 帧由 YOLO 确认，4 帧由相邻帧光流实测补齐，1745 帧均保留位置，轨迹 ID 为 1。该历史统计不是当前难例模型验收，也不是逐帧准确率。
 
 ## 使用
 
@@ -58,4 +58,4 @@ model = YOLO('vision/models/fish_body_yolo/best.pt')
 results = model.predict(source='你的视频.mp4', imgsz=960, conf=0.25, device=0, save=True)
 ```
 
-复现脚本在 `SAKANA/fish_body_yolo/scripts/`。环境：Python 3.13.14、Ultralytics 8.4.118、PyTorch 2.11.0+cu128、OpenCV 5.0.0、RTX 5060 Laptop GPU。只交付 `.pt`，未转换模型格式。
+本轮数据准备脚本为实验目录 `prepare.py`，训练／评估／回放复用 `tools/train_exposure_yolo.py` 并显式传入该实验的 `--run`。环境：Python 3.13.14、Ultralytics 8.4.118、PyTorch 2.11.0+cu128、OpenCV 5.0.0、RTX 5060 Laptop GPU。只交付 `.pt`，未转换模型格式。

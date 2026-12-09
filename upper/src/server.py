@@ -34,7 +34,7 @@ ROOT = Path(__file__).resolve().parents[1]
 OCD = tooling.OPENOCD_HOME
 TOKEN = secrets.token_hex(24)
 PORT = int(os.environ.get('ROBOFISH_HOST_PORT', '8766'))
-REVISION = 'workstation-37-layout'
+REVISION = 'workstation-38-passive-ui'
 DYNAMICS = DynamicsControl(STATION,VISION)
 FEATURES = {'attitude_control': True, 'shutdown': True}
 # Simulator controls proxy only when explicitly requested, so a normal run
@@ -384,7 +384,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if not self.valid_host():return self.reply(403,{'error':'仅允许本机访问'})
         path=urlsplit(self.path).path
-        if path=='/api/health':return self.reply(200,{'service':'robotfish-local','revision':REVISION,'instance':str(ROOT),'pid':os.getpid(),'shutdown_supported':True,'vision_observation_only':False,'vision_control_mode':3,'vision_client_revision':'yolo-s3-heading-1'})
+        if path=='/api/health':return self.reply(200,{'service':'robotfish-local','revision':REVISION,'instance':str(ROOT),'pid':os.getpid(),'shutdown_supported':True,'vision_observation_only':False,'vision_control_mode':3,'vision_client_revision':'yolo-s3-heading-2'})
         if path=='/api/session':return self.reply(200,{'token':TOKEN,'revision':REVISION,'features':FEATURES})
         if path=='/api/tooling':return self.reply(200,tooling.info())
         if path=='/api/station/lora':return self.reply(200,dict(device_client.CLIENT.lora_status(),manual_epoch=STATION.manual_epoch))
@@ -392,7 +392,7 @@ class Handler(BaseHTTPRequestHandler):
             try:return self.reply(200,device_client.CLIENT.lora_ports())
             except device_client.DeviceError as exc:return self.device_error(exc)
         if path=='/api/station':
-            try:return self.reply(200,dict(STATION.read(),mode=STATION.mode,manual_epoch=STATION.manual_epoch))
+            try:return self.reply(200,STATION.page_state(VISION.live_process()))
             except device_client.DeviceError as exc:return self.device_error(exc)
         if path=='/api/data':return self.reply(200,STATION.data())
         if path=='/api/telemetry':return self.reply(200,STATION.telemetry())
@@ -455,7 +455,7 @@ class Handler(BaseHTTPRequestHandler):
             finally:connection.close()
             return
         if path=='/api/vision/telemetry':
-            try:return self.reply(200,STATION.vision_telemetry())
+            try:return self.reply(200,STATION.vision_telemetry(VISION.live_process()))
             except device_client.DeviceError as exc:return self.device_error(exc)
         if path=='/api/dynamics/state':return self.reply(200,DYNAMICS.state())
         if path=='/api/vision/state':return self.reply(200,VISION.state())
@@ -588,14 +588,15 @@ class Handler(BaseHTTPRequestHandler):
                 if task!='stop':
                     if not VISION.process or VISION.process.poll() is not None or not VISION.source.isdigit():raise ValueError('自动循迹只允许实时相机输入')
                 if task=='prepare':
-                    if body.get('client_revision')!='yolo-s3-heading-1':raise ValueError('请重新启动新版视觉服务')
+                    if body.get('client_revision')!='yolo-s3-heading-2':raise ValueError('请重新启动新版视觉服务')
                     initial=VISION.state().get('result',{}).get('initial_heading') or {}
                     if initial.get('calibrated') is not True or initial.get('imu_aligned') is not True:raise ValueError('请先在实时相机中标定鱼头和 IMU 零位')
                     reference=STATION.read().get('heading_reference') or {}
                     if not reference.get('valid') or reference.get('calibration_id')!=initial.get('calibration_id'):raise ValueError('请先同步当前鱼头零位')
                     return self.reply(200,STATION.prepare_vision(session,sequence))
                 payload={} if task=='stop' else {'heading_cw_deg':body.get('heading_cw_deg'),'surge_pct':body.get('surge_pct')}
-                return self.reply(200,STATION.vision_command('stop' if task=='stop' else 'heading_target',payload,session,sequence))
+                return self.reply(200,STATION.vision_command('stop' if task=='stop' else 'heading_target',payload,session,sequence,
+                    release=task=='stop' and body.get('release') is True))
             if action=='station/heading-reference':
                 visual=VISION.state();initial=visual.get('result',{}).get('initial_heading') or {}
                 if (not visual.get('running') or not str(visual.get('source','')).isdigit() or initial.get('calibrated') is not True or
@@ -631,6 +632,8 @@ class Handler(BaseHTTPRequestHandler):
                 with STATION.command_guard:
                     with STATION.guard:
                         mode,previous,recording=STATION.mode,STATION.host,STATION.recording
+                        if STATION.vision_sessions and not body.get('force',False):
+                            return self.reply(200,{'skipped':True})
                     if mode=='simulation':raise ValueError('仿真模式不连接实物')
                     if recording and host!=previous:raise ValueError('记录中不切换设备，请先停止记录')
                     result=device_client.CLIENT.auto_connect(host,body.get('session'),force=body.get('force',False))

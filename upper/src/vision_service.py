@@ -38,6 +38,10 @@ def sample_video():
 
 
 class VisionService:
+    def live_process(self):
+        with self.guard:
+            return self.process if self.source.isdigit() and self.process and self.process.poll() is None else None
+
     def __init__(self):
         self.guard=threading.RLock();self.process=None;self.port=None;self.token=None
         self.logs=deque(maxlen=40);self.source='';self.ready=threading.Event()

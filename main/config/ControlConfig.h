@@ -19,10 +19,19 @@ static_assert(kHybridTailAmplitudeGain >= 1 && kHybridTailAmplitudeGain <= 2);
 // headroom also limits it. Neither changes the existing yaw PID or tail gain.
 inline constexpr float kHeadingPropDiffGain = 0.0f;
 inline constexpr float kHeadingPropDiffLimitPercent = 0.0f;
+// Phase-1 prop/tail decoupling: props cruise on aligned straights (diff=0),
+// while curves/low-speed/large-yaw cut props to 0% and hold 40% tail gait.
+inline constexpr bool kHeadingDecoupledEnabled = true;
+inline constexpr float kHeadingLowSpeedPropCutoffPercent = 12.0f;
+inline constexpr float kHeadingDecoupledTurnYawPercent = 55.0f;
+inline constexpr float kHeadingTurnTailDrivePercent = 40.0f;
 inline constexpr const char *kHeadingAllocationProfile = "hybrid_gait_tail_bias";
 static_assert(kHeadingTailDriveRatio >= 0 && kHeadingTailDriveRatio <= 1 &&
               kHeadingPropDiffGain >= 0 && kHeadingPropDiffGain <= 1 &&
-              kHeadingPropDiffLimitPercent >= 0 && kHeadingPropDiffLimitPercent <= 100);
+              kHeadingPropDiffLimitPercent >= 0 && kHeadingPropDiffLimitPercent <= 100 &&
+              kHeadingLowSpeedPropCutoffPercent >= 0 && kHeadingLowSpeedPropCutoffPercent <= 100 &&
+              kHeadingDecoupledTurnYawPercent >= 0 && kHeadingDecoupledTurnYawPercent <= 100 &&
+              kHeadingTurnTailDrivePercent >= 0 && kHeadingTurnTailDrivePercent <= 100);
 inline constexpr uint32_t kPeriodMs = 20;
 inline constexpr uint32_t kMaximumSlewElapsedMs = kPeriodMs;
 // Ordinary start/stop: 0 to 100% (or back to neutral) takes 500 ms.

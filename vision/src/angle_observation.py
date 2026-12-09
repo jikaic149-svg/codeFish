@@ -110,7 +110,8 @@ SAMPLE_FIELDS=('utc','source','replay','frame','video_s','camera_receipt_time','
     'curve_heading_feedforward_deg','reference_rate_limited','paused','pause_reason','pause_count','target_ack_age_ms','stop_reason',
     'along_m','seg_index','output_effective_tail_bias_deg','output_effective_tail_amplitude_deg',
     'position_accepted','position_sample_time','signed_cross_track_error_m','speed_target_mps','heading_policy',
-    'speed_source','speed_sample_time','head_speed_state','head_x_px','head_y_px','head_speed_epoch','head_signed_mps','head_point_source')
+    'speed_source','speed_sample_time','head_speed_state','head_x_px','head_y_px','head_speed_epoch','head_signed_mps','head_point_source',
+    'kf_source','kf_x_m','kf_y_m','kf_vx_mps','kf_vy_mps','kf_imu_used','kf_measurement_age_s','kf_reacquire_count')
 
 
 class AngleSamples:

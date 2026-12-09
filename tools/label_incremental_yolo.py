@@ -46,6 +46,11 @@ def to_yolo(data):
             raise ValueError('矩形坐标无效')
         a, c = min(p[0] for p in points), max(p[0] for p in points)
         b, d = min(p[1] for p in points), max(p[1] for p in points)
+        # Labels rounded to 8 decimals can put an edge millionths of a pixel outside.
+        tolerance = 1e-6 * max(width, height)
+        if min(a, b) < -tolerance or c > width+tolerance or d > height+tolerance:
+            raise ValueError('矩形超出图片边界或宽高为零')
+        a, b, c, d = max(0., a), max(0., b), min(float(width), c), min(float(height), d)
         if not (0 <= a < c <= width and 0 <= b < d <= height):
             raise ValueError('矩形超出图片边界或宽高为零')
         rows.append(f'0 {(a+c)/2/width:.8f} {(b+d)/2/height:.8f} {(c-a)/width:.8f} {(d-b)/height:.8f}')
@@ -84,7 +89,8 @@ def export(run):
     if not (workspace / 'config.yaml').exists():
         write_json(workspace / 'config.yaml', config)
     (workspace / 'app-state').mkdir(exist_ok=True)
-    print(f'标注工作区已就绪：训练66张、独立校验25张。\n{workspace}', flush=True)
+    check_count = sum(record['role'] == 'test_new' for record in records)
+    print(f'标注工作区已就绪：待复核{len(records)}张，其中独立校验{check_count}张。\n{workspace}', flush=True)
 
 
 def collect_reviewed(run, explicit_confirmed=None):
@@ -140,7 +146,7 @@ def import_review(run, approve=False):
         (run / record['label']).write_text(text, encoding='utf-8')
     report = dict(total=len(records), reviewed=len(reviewed), pending=pending,
                   counts={role: sum(row['role'] == role for row, _ in reviewed)
-                          for role in ('train1', 'train2', 'test_new')},
+                          for role in sorted({'train1', 'train2', 'test_new'} | {row['role'] for row in records})},
                   updated_utc=datetime.now(timezone.utc).isoformat(), training_started=False)
     write_json(run / 'review/progress.json', report)
     if approve:

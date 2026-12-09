@@ -41,12 +41,14 @@ class GuidanceTests(unittest.TestCase):
             self.assertGreater(sign*back['raw_psi_ref_rad'], 0.)
         r = g.start(path,[0,0],20.,[0,-1])
         self.assertAlmostEqual(r['heading_error_deg'], 0.)
-        self.assertAlmostEqual(r['speed_target_mps'], .45*g.cruise_speed_mps)
+        expected_cap = min(g.cruise_speed_mps, CONTROL['phase1_guidance']['curve_speed_mps']) if CONTROL.get('phase1_guidance', {}).get('enabled') else g.cruise_speed_mps
+        self.assertAlmostEqual(r['speed_target_mps'], .45*expected_cap)
         r = g.start(path,[2,0],21.,[1,0])
         self.assertTrue(r['arrived'] and r['brake_request'])
 
     def test_preserved_sharp_vertex_uses_chord_only_near_corner(self):
-        g = PathGuidance.from_config(CONTROL)
+        legacy_cfg = dict(CONTROL, phase1_guidance={'enabled': False})
+        g = PathGuidance.from_config(legacy_cfg)
         path = [[0,0],[1,0],[1,.8],[2,.8]]
         for position, policy in [([0,0], 'tangent'), ([.8,0], 'corner_chord'), ([1.5,.8], 'tangent')]:
             r = g.start(path, position, 10., [1,0], initial_speed_mps=.45)

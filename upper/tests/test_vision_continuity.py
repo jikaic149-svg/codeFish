@@ -73,12 +73,36 @@ class ContinuityTests(unittest.TestCase):
         self.assertTrue(all(v['task']=='stop' for v in self.calls))
 
     def test_fresh_frame_after_deadline_cannot_revive_before_sender_checks(self):
-        self.comm.pause_tracking('stale_imu')
+        self.comm.pause_tracking('stale_feedback')
         self.now=10.26
         self.assertIsNone(self.fresh())
         self.assertFalse(self.comm.authorized)
-        self.assertEqual(self.comm.last_stop_reason,'stale_imu')
+        self.assertEqual(self.comm.last_stop_reason,'stale_feedback')
         self.assertEqual([v['task'] for v in self.calls],['stop'])
+
+    def test_delayed_imu_preserves_mission_not_motion_and_never_renews_deadline(self):
+        self.fresh();self.comm.send_latest()
+        self.comm.pause_tracking('imu_stale');self.comm.send_latest()
+        self.now+=.257
+        self.assertTrue(self.comm.pause_tracking('imu_stale'));self.comm.send_latest()
+        self.assertEqual([v['task'] for v in self.calls],['heading','stop'])
+        self.assertNotIn('release',self.calls[-1])
+        self.fresh();self.comm.send_latest()
+        self.assertEqual(self.calls[-1]['task'],'heading')
+        self.comm.pause_tracking('imu_stale');self.comm.send_latest()
+        self.now+=.9;self.assertTrue(self.comm.pause_tracking('imu_stale'))
+        self.now+=.101;self.assertIsNone(self.fresh())
+        self.assertFalse(self.comm.authorized);self.assertTrue(self.calls[-1]['release'])
+
+    def test_expired_yaw_is_not_retransmitted_and_device_fault_tightens_wait(self):
+        self.comm.process_tracking_error(0.,0.,1.,speed_mps=.08,speed_target_mps=.1,
+            observed_at=1010.,feedback_valid=True,target_heading_cw_deg=30.,yaw_observed_at=1009.7,now=1010.)
+        self.comm.send_latest();self.now+=.08;self.comm.send_latest()
+        self.assertEqual([v['task'] for v in self.calls],['heading','stop'])
+        self.assertEqual(self.comm.pause_reason,'imu_stale')
+        self.now+=.26
+        self.assertFalse(self.comm.pause_tracking('imu_unavailable'))
+        self.assertFalse(self.comm.authorized)
 
     def test_manual_stop_and_takeover_never_resume(self):
         self.comm.pause_tracking('imu_unavailable')

@@ -33,6 +33,18 @@ class IncrementalLabelingTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 labeling.to_yolo(data)
 
+    def test_subpixel_rounding_at_image_edge_is_clipped_without_editing_native_data(self):
+        data = labeling.native_label('a.jpg', 640, 480, [[0, .5, .5, .2, .4]],
+                                     dict(id='a', role='train1', time_s=0.))
+        points = [[586.4169312, 163.9665672], [640.0000032, 282.4935]]
+        data['shapes'][0]['points'] = points
+        values = [float(value) for value in labeling.to_yolo(data).split()]
+        self.assertLessEqual(values[1]+values[3]/2, 1.+1e-8)
+        self.assertEqual(data['shapes'][0]['points'], points)
+        data['shapes'][0]['points'] = [[639., 10.], [640.1, 30.]]
+        with self.assertRaises(ValueError):
+            labeling.to_yolo(data)
+
     def test_only_explicit_review_imports_labels_and_all_reviewed_can_approve(self):
         with tempfile.TemporaryDirectory() as folder, redirect_stdout(io.StringIO()):
             run = Path(folder)

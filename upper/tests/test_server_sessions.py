@@ -46,7 +46,7 @@ class SessionOrderingTests(unittest.TestCase):
                 client = SimpleNamespace(is_robotfish=lambda *_: False, auto_connect=authenticate,
                                          login=authenticate, forget=forget)
                 station = SimpleNamespace(command_guard=threading.RLock(), guard=threading.RLock(),
-                    mode='mission', host=host, recording=False, read=lambda: {'online': True})
+                    mode='mission', host=host, recording=False, vision_sessions={}, read=lambda: {'online': True})
                 store = SimpleNamespace(get=lambda address: keys.get(address, ''), forget=lambda address: keys.pop(address, None))
                 origin = 'http://127.0.0.1:' + str(web.server_port)
                 def post(action):

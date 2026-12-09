@@ -2,6 +2,7 @@
 import os
 from pathlib import Path
 import sys
+import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
@@ -12,11 +13,103 @@ import numpy as np
 ROOT=Path(__file__).resolve().parents[2]
 sys.path.insert(0,str(ROOT/'vision/src'))
 from observer_runtime import ObserverSession
-from pool_perspective import PoolPerspective
+from pool_perspective import PoolPerspective,transform_points
 from web_runtime import WebBridge,WorkstationComm
 
 
 class ObserverContinuityTests(unittest.TestCase):
+    def test_expired_prediction_uses_original_pause_deadline_and_never_restarts_control(self):
+        clock=[1000.]
+        with tempfile.TemporaryDirectory() as folder,patch.dict(
+                os.environ,{'ROBOFISH_PARENT_TOKEN':'fixture','ROBOFISH_VISION_TOKEN':'fixture'}), \
+                patch('observer_runtime.time.time',side_effect=lambda:clock[0]), \
+                patch('web_runtime.time.monotonic',side_effect=lambda:clock[0]):
+            bridge=WebBridge(observer=True)
+            bridge.parent=Mock(return_value={'accepted':True,'ready':True,'mode':3,'yaw_owner':'S3'})
+            detection=SimpleNamespace(position=(300,250),confidence=.9,
+                metrics={'body_bbox':(250,225,350,275),'track_id':1,'tracking_mode':'YOLO_DETECTION'})
+            detector=SimpleNamespace(device='cpu',last_speed={},update=lambda *_:detection)
+            session=ObserverSession('0','fixture.pt',bridge,detector=detector,
+                output=folder,calibration=Path(folder)/'pool.json')
+            image=np.full((500,1000,3),180,np.uint8)
+            session.field=PoolPerspective(3.,1.6).calibrate([[0,0],[999,0],[999,499],[0,499]],image.shape)
+            session.head={'imu_zero_cw_deg':0.,'visual_zero_world_deg':0.,'source_id':1000,'imu_aligned':True}
+            for i in range(20):
+                clock[0]=1000.+i*.04;detection.position=(300+i,250)
+                session.accept_frame(i,clock[0],image)
+            point=session.position()
+            session.guide.start([point,point+[.6,0.]],point,session.track_time,[1.,0.])
+            session.comm=WorkstationComm(bridge,start_sender=False)
+            self.assertTrue(session.comm.ensure_bionic_mode())
+            session.automatic=session.tracking=bridge.control_enabled=True
+            last_visual=session.planar_kf.last_meas_time
+            detection.position=None;detection.metrics.update(track_id=None,body_bbox=None)
+            paused_at=None
+            for i in range(20):
+                clock[0]+=.04
+                bridge.yaw_sample={'valid':True,'yaw_cw_deg':0.,'sample_time':clock[0]-.02,'source_id':2000+i}
+                session.accept_frame(20+i,clock[0],image)
+                if session.comm.command_status['paused'] and paused_at is None:
+                    paused_at=clock[0]
+                    self.assertGreater(session.track_time-last_visual,.4)
+                session.comm.send_latest()
+            self.assertIsNotNone(paused_at)
+            self.assertFalse(session.automatic or session.tracking or session.comm.authorized)
+            self.assertEqual(session.comm.last_stop_reason,'waiting_feedback')
+            self.assertEqual(bridge.parent.call_args.args[0]['task'],'stop')
+            calls=bridge.parent.call_count
+            # Recovered position may revive estimation, not a revoked motion session.
+            detection.metrics.update(track_id=1,tracking_mode='YOLO_DETECTION')
+            for i in range(2):
+                detection.position=(340+i,250);clock[0]+=.04
+                session.accept_frame(40+i,clock[0],image)
+            self.assertEqual(session.estimator['source'],'MEASUREMENT')
+            self.assertFalse(session.automatic or session.comm.authorized)
+            self.assertEqual(bridge.parent.call_count,calls)
+
+    def test_missing_detection_keeps_kf_and_aligned_imu_then_confirms_recovery(self):
+        clock=[1000.]
+        with tempfile.TemporaryDirectory() as folder,patch.dict(
+                os.environ,{'ROBOFISH_PARENT_TOKEN':'fixture','ROBOFISH_VISION_TOKEN':'fixture'}), \
+                patch('observer_runtime.time.time',side_effect=lambda:clock[0]):
+            bridge=WebBridge(observer=True)
+            bridge.parent=Mock(side_effect=AssertionError('no hardware calls'))
+            detection=SimpleNamespace(position=(300,250),confidence=.9,
+                metrics={'body_bbox':(250,225,350,275),'track_id':1,'tracking_mode':'YOLO_DETECTION'})
+            detector=SimpleNamespace(device='cpu',last_speed={},update=lambda *_:detection)
+            session=ObserverSession('0','fixture.pt',bridge,detector=detector,
+                output=folder,calibration=Path(folder)/'pool.json')
+            image=np.full((500,1000,3),180,np.uint8)
+            session.field=PoolPerspective(3.,1.6).calibrate([[0,0],[999,0],[999,499],[0,499]],image.shape)
+            yaw=[0.]
+            bridge.get_yaw_sample_at=Mock(side_effect=lambda stamp:{
+                'valid':True,'yaw_cw_deg':yaw[0],'sample_time':stamp,'source_id':int(clock[0]*1000)})
+            for i in range(20):
+                clock[0]=1000.+i*.04;detection.position=(300+i,250)
+                session.accept_frame(i,clock[0],image)
+            last=session.planar_kf.last_meas_time;identity=session.motion_id
+            detection.position=None;detection.metrics.update(track_id=None,body_bbox=None)
+            clock[0]+=.04;yaw[0]=2.
+            session.accept_frame(20,clock[0],image)
+            self.assertEqual(session.motion_id,identity)
+            self.assertEqual(session.planar_kf.last_meas_time,last)
+            self.assertEqual(session.estimator['source'],'PREDICTION')
+            self.assertTrue(session.estimator['valid'] and session.estimator['imu_used'])
+            bridge.get_yaw_sample_at.assert_called_with(session.track_time)
+            # Optical flow cannot masquerade as a new detector-confirmed position.
+            detection.position=(320,250);detection.metrics.update(track_id=1,tracking_mode='MEASURED_FLOW')
+            clock[0]+=.04;session.accept_frame(21,clock[0],image)
+            self.assertEqual(session.planar_kf.last_meas_time,last)
+            detection.metrics['tracking_mode']='YOLO_DETECTION'
+            for i in range(2):
+                point=session.planar_kf.x[:2]+.04*session.planar_kf.x[2:]
+                detection.position=transform_points(np.linalg.inv(session.field.matrix),[point])[0]
+                clock[0]+=.04;session.accept_frame(22+i,clock[0],image)
+                self.assertEqual(session.estimator['measurement_accepted'],i==1)
+            self.assertAlmostEqual(session.planar_kf.last_meas_time,session.track_time)
+            self.assertEqual(session.estimator['source'],'MEASUREMENT')
+            bridge.parent.assert_not_called()
+
     def test_brief_gap_preserves_path_and_epoch_change_stops(self):
         clock=[1000.]
         with patch.dict(os.environ,{'ROBOFISH_PARENT_TOKEN':'fixture','ROBOFISH_VISION_TOKEN':'fixture'}), \
@@ -61,9 +154,13 @@ class ObserverContinuityTests(unittest.TestCase):
                 receive(True,1120)
             self.assertFalse(session.guidance['position_accepted'])
             self.assertEqual(session.guidance['position_sample_time'],stamp)
-            self.assertEqual(session.velocity._history[-1][0],stamp)
-            self.assertEqual(session.comm.speed_status['receipt_age_ms'],40)
-            self.assertEqual(session.guide.progress_m,progress)
+            if session.planar_kf is not None:
+                self.assertEqual(session.planar_kf.last_meas_time,stamp)
+                self.assertLess(abs(session.guide.progress_m-progress),.02)
+            else:
+                self.assertEqual(session.velocity._history[-1][0],stamp)
+                self.assertEqual(session.comm.speed_status['receipt_age_ms'],40)
+                self.assertEqual(session.guide.progress_m,progress)
             receive(False,1140)
             self.assertTrue(session.automatic and session.tracking and session.comm.authorized)
             self.assertTrue(session.comm.command_status['paused'])

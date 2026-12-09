@@ -10,14 +10,16 @@ set "camera_python=%ROBOFISH_VISION_PYTHON%"
 if not defined camera_python set "camera_python=D:\python\venvs\yolo\ultralytics\8.4.118\Scripts\python.exe"
 set "label_group=train"
 if /i "%~1"=="check" set "label_group=check"
-set "label_root=%cd%\vision\experiments\fish_body_yolo\runs\yolov8n-960-incremental-20261206\review\labeling"
+set "label_run=%ROBOFISH_LABEL_RUN%"
+if not defined label_run set "label_run=%cd%\vision\experiments\fish_body_yolo\runs\yolov8n-960-incremental-20261206"
+set "label_root=%label_run%\review\labeling"
 if not exist "%label_app%" (
     echo X-AnyLabeling not found. Set ROBOFISH_LABEL_APP to the installed executable.
     popd
     pause
     exit /b 1
 )
-"%camera_python%" -B -X utf8 "%~dp0label_incremental_yolo.py" export
+"%camera_python%" -B -X utf8 "%~dp0label_incremental_yolo.py" export --run "%label_run%"
 if errorlevel 1 (
     popd
     pause

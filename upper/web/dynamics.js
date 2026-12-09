@@ -205,7 +205,7 @@ async function pollVision(){
     $('camera-state').className='badge'+(vision.ready?' good':'');
     const initial=vision.result?.initial_heading||{},yaw=vision.result?.body_yaw||{},optical=vision.result?.optical||{};
     $('camera-yaw').textContent='当前朝向 '+format(yaw.usable?yaw.yaw_deg:optical.valid?optical.relative_deg:null,'°',1)+' · 鱼头标定为 0°';
-    if(vision.running&&/^\d+$/.test(String(vision.source))&&initial.calibrated&&initial.imu_aligned&&initial.calibration_id&&initial.calibration_id!==headingSynced){
+    if(!vision.result?.tracking?.automatic&&vision.running&&/^\d+$/.test(String(vision.source))&&initial.calibrated&&initial.imu_aligned&&initial.calibration_id&&initial.calibration_id!==headingSynced){
       headingSynced=initial.calibration_id;headingSyncError='';
       try{await request('station/heading-reference',{calibration_id:initial.calibration_id});}
       catch(error){headingSyncError='鱼头视觉零位已建立，但 IMU 零位同步失败：'+error.message+'。请重新点击“鱼头方向”标定。';}

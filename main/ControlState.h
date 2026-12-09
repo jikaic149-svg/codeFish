@@ -98,6 +98,26 @@ struct ControlState {
     request.independentTailYaw = true;
     request.tailYawPercent = std::clamp(request.yawPercent *
         config::attitude::kYawActuatorGain, -100.0f, 100.0f);
+    if (config::control::kHeadingDecoupledEnabled) {
+      const bool largeYaw =
+          std::abs(request.yawPercent) >= config::control::kHeadingDecoupledTurnYawPercent;
+      const bool lowSpeedMove =
+          request.propulsionDrivePercent > 0.0f &&
+          request.propulsionDrivePercent <= config::control::kHeadingLowSpeedPropCutoffPercent;
+      if (largeYaw || lowSpeedMove) {
+        // Curve / low-speed / large-yaw: cut props to eliminate coast inertia
+        // and drive the tail in its effective turning band (40% gait + bias).
+        request.propulsionDrivePercent = 0.0f;
+        request.tailDrivePercent = std::max(
+            request.tailDrivePercent, config::control::kHeadingTurnTailDrivePercent);
+      } else if (request.propulsionDrivePercent > config::control::kHeadingLowSpeedPropCutoffPercent) {
+        // Aligned straight cruise: props supply surge, tail stays quiet except trim bias.
+        request.tailDrivePercent = 0.0f;
+      } else {
+        request.propulsionDrivePercent = 0.0f;
+        request.tailDrivePercent = 0.0f;
+      }
+    }
     // Reserve common propulsion first. A future measured differential may use
     // only its remaining headroom, never steal speed-loop authority.
     const float limit = std::min(config::control::kHeadingPropDiffLimitPercent,

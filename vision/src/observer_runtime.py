@@ -20,6 +20,7 @@ from control_config import CONTROL
 from curve_speed import CurveSpeedPlanner,DisplacementSpeedCheck
 from pool_perspective import PoolPerspective,heading_arrow,transform_points
 from path_guidance import PathGuidance,VelocityEstimator
+from planar_kf import PlanarKalmanTracker
 from turn_calibration import TurnCalibrationSession
 from video_recorder import AsyncVideoRecorder,recording_status
 from web_runtime import WebBridge,WorkstationComm
@@ -153,6 +154,8 @@ class ObserverSession:
         self.exposure=None;self.capture=None;self.source_fps=30.;self.recorder=None
         self.path_px=[];self.drawing=False;self.history=deque(maxlen=1200)
         self.velocity=VelocityEstimator();self.speed_mps=None
+        self.planar_kf=PlanarKalmanTracker.from_config(CONTROL)
+        self.estimator={}
         self.speed_source=CONTROL.get('speed_feedback_source','body_center')
         self.nose=WhiteHeadPoint()
         self.head_speed=WhiteHeadSpeed(CONTROL['speed']['max_speed_mps'],
@@ -187,43 +190,82 @@ class ObserverSession:
         self.pose=self.optical.update(frame,metrics.get('body_bbox'),self.track_time,self.field,metrics.get('track_id'),self.threshold)
         position=self.position()
         identity=(self.pool_id,metrics.get('track_id'))
-        if identity!=self.motion_id:
+        if position is not None and metrics.get('track_id') is not None and identity!=self.motion_id:
             if self.automatic and self.motion_id is not None and position is not None:
                 self.stop_auto('track_changed');self.status='鱼体身份已变，已退出自动循迹'
             self.reset_velocity()
             self.motion_id=identity
+        elif position is None:
+            identity=self.motion_id
         self.nose_px=(self.nose.measure(frame,metrics.get('body_bbox') if self.detection.position is not None else None,self.track_time)
                       if self.speed_source=='white_head_forward' else None)
         if self.speed_check is not None:
             self.speed_1s_mps=self.speed_check.update(position,self.track_time,identity)
-        accepted=position is not None and (not self.automatic or self.guide.accepts_position(position,self.track_time))
-        if accepted:
-            self.velocity.update(position,self.track_time)
-        elif position is None:
-            self.velocity.reset()
-        if self.speed_source=='white_head_forward':
-            if position is None:
-                self.speed_mps=self.head_speed.update(None,position,self.track_time,identity)
+        use_kf=self.planar_kf is not None and self.speed_source=='body_center'
+        control_position=position
+        control_velocity=self.velocity.velocity
+        if use_kf:
+            aligned=self.bridge.get_yaw_sample_at(self.track_time) if not self.replay else {}
+            yaw=aligned.get('yaw_cw_deg') if aligned.get('valid') else None
+            # Never pair a delayed image with the latest yaw.
+            yaw_rad=math.radians(yaw) if type(yaw) in (int,float) and math.isfinite(yaw) else None
+            measured=position if metrics.get('tracking_mode','YOLO_DETECTION')=='YOLO_DETECTION' else None
+            kf_pos,kf_vel,accepted,kf_nis,kf_gap=self.planar_kf.update(
+                measured,self.track_time,yaw_cw_rad=yaw_rad,source_id=aligned.get('source_id'))
+            control_position=kf_pos if kf_vel is not None else None
+            control_velocity=kf_vel
+            self.estimator={'source':self.planar_kf.source,'valid':kf_vel is not None,
+                'x_m':float(kf_pos[0]) if kf_pos is not None else None,
+                'y_m':float(kf_pos[1]) if kf_pos is not None else None,
+                'vx_mps':float(kf_vel[0]) if kf_vel is not None else None,
+                'vy_mps':float(kf_vel[1]) if kf_vel is not None else None,
+                'imu_used':self.planar_kf.imu_used,'measurement_age_s':kf_gap if math.isfinite(kf_gap) else None,
+                'reacquire_count':self.planar_kf.reacquire_count,
+                'measurement_accepted':bool(accepted),'measurement_time':self.planar_kf.last_meas_time,
+                'sample_time':self.track_time}
+            if kf_vel is not None:
+                self.speed_mps=float(np.linalg.norm(kf_vel))
+                self.speed_time=self.track_time
+            else:
+                self.speed_mps=self.speed_time=None
+        else:
+            accepted=position is not None and (not self.automatic or self.guide.accepts_position(position,self.track_time))
+            if accepted:
+                self.velocity.update(position,self.track_time)
+            elif position is None:
+                self.velocity.reset()
+            if self.speed_source=='white_head_forward':
+                if position is None:
+                    self.speed_mps=self.head_speed.update(None,position,self.track_time,identity)
+                elif accepted:
+                    head_world=self.field.transform([self.nose_px])[0] if self.nose_px is not None else None
+                    self.speed_mps=self.head_speed.update(head_world,position,self.track_time,identity)
+            elif position is None:
+                self.speed_mps=None
             elif accepted:
-                head_world=self.field.transform([self.nose_px])[0] if self.nose_px is not None else None
-                self.speed_mps=self.head_speed.update(head_world,position,self.track_time,identity)
-        elif position is None:
-            self.speed_mps=None
-        elif accepted:
-            self.speed_mps=float(np.linalg.norm(self.velocity.velocity)) if self.velocity.velocity is not None else None
-        if self.speed_mps is None:self.speed_time=None
-        elif accepted:
-            self.speed_time=self.head_speed.last[2] if self.speed_source=='white_head_forward' else self.track_time
-        elif self.speed_time is None or not 0<=self.track_time-self.speed_time<=HEAD_GAP_S:
-            self.speed_mps=self.speed_time=None
-        if position is not None:
-            self.history.append(position.tolist())
-            if self.turn.active:self.turn.add(position,self.track_time)
+                self.speed_mps=float(np.linalg.norm(self.velocity.velocity)) if self.velocity.velocity is not None else None
+            if self.speed_mps is None:self.speed_time=None
+            elif accepted:
+                self.speed_time=self.head_speed.last[2] if self.speed_source=='white_head_forward' else self.track_time
+            elif self.speed_time is None or not 0<=self.track_time-self.speed_time<=HEAD_GAP_S:
+                self.speed_mps=self.speed_time=None
+            control_velocity=self.velocity.velocity
+        if control_position is not None:
+            self.history.append(control_position.tolist())
+            if self.turn.active:self.turn.add(control_position,self.track_time)
             if self.automatic:
                 heading,source=self.control_heading()
                 if heading is not None:
-                    self.guidance=self.guide.update(position,self.track_time,speed_mps=self.speed_mps,
-                        velocity=self.velocity.velocity,body_heading=heading)
+                    feedback_speed=self.speed_mps
+                    if use_kf and control_velocity is not None:
+                        feedback_speed=max(0.,float(np.dot(control_velocity,heading)))
+                        self.speed_mps=feedback_speed
+                    self.guidance=self.guide.update(control_position,self.track_time,speed_mps=feedback_speed,
+                        velocity=control_velocity,body_heading=heading)
+                    if use_kf:
+                        self.guidance['position_accepted']=bool(accepted)
+                        self.guidance['position_sample_time']=self.planar_kf.last_meas_time
+                        self.guidance['kf_nis']=kf_nis
                     self.guidance['heading_source']=source
                     if source!='IMU_YAW':
                         confirmed=self.stop_auto('imu_unavailable');self.status='IMU 方向不可用，'+('已全停' if confirmed else '全停未确认')
@@ -233,11 +275,11 @@ class ObserverSession:
                         target=wrap_degrees(self.head['imu_zero_cw_deg']-(math.degrees(self.guidance['psi_ref_rad'])-self.head['visual_zero_world_deg']))
                         was_paused=bool(getattr(self.comm,'command_status',{}).get('paused'))
                         self.comm.process_tracking_error(0.,self.guidance['along_m'],self.guidance['dist_m'],
-                            speed_mps=self.speed_mps,speed_target_mps=self.guidance['speed_target_mps'],
+                            speed_mps=feedback_speed,speed_target_mps=self.guidance['speed_target_mps'],
                             observed_at=self.speed_time,
                             received_at=self.speed_time+self.camera_latency_s if self.speed_time is not None else None,
-                            feedback_valid=self.speed_mps is not None,
-                            speed_held=self.speed_source=='white_head_forward' and self.speed_time!=self.track_time,
+                            feedback_valid=feedback_speed is not None,
+                            speed_held=(not use_kf) and self.speed_source=='white_head_forward' and self.speed_time!=self.track_time,
                             target_heading_cw_deg=target,yaw_observed_at=getattr(self,'control_yaw_time',None))
                         if getattr(self.comm,'command_status',{}).get('paused'):
                             self.status='反馈短暂缺样，暂停输出并保留当前路径进度'
@@ -252,8 +294,16 @@ class ObserverSession:
                         self.automatic=False;self.tracking=False;self.bridge.control_enabled=False
                         self.status='IMU 反馈持续不可用，已退出自动循迹：'+reason
         elif self.automatic:
-            confirmed=self.stop_auto('position_lost');self.status='鱼体位置丢失，'+('已全停' if confirmed else '全停未确认')
-            self.guidance={}
+            if use_kf and kf_pos is not None:
+                # Preserve the existing waiting-feedback pause deadline after KF expiry.
+                if self.comm.pause_tracking('waiting_feedback'):
+                    self.status='位置预测已到期，暂停输出并等待可靠视觉反馈'
+                else:
+                    self.automatic=False;self.tracking=False;self.bridge.control_enabled=False
+                    self.status='可靠视觉反馈持续缺失，已退出自动循迹'
+            else:
+                confirmed=self.stop_auto('position_lost');self.status='鱼体位置丢失，'+('已全停' if confirmed else '全停未确认')
+                self.guidance={}
         self.optical_ms=(time.perf_counter()-optical_started)*1000
         self.processing_ms=(time.perf_counter()-started)*1000
         self.processed_times.append(time.monotonic())
@@ -279,17 +329,20 @@ class ObserverSession:
         # Control uses current IMU feedback. Historical image/IMU interpolation
         # remains in the optical comparison and calibration paths only.
         sample=self.bridge.get_yaw_sample();stamp=sample.get('sample_time');yaw=sample.get('yaw_cw_deg')
+        feedback_time=sample.get('feedback_time',stamp)
         self.control_yaw_time=None;self.heading_failure_reason=''
         old_id,new_id=self.head.get('source_id'),sample.get('source_id')
         if type(old_id) is int and type(new_id) is int and ((new_id-old_id)&0xffffffff)>=0x80000000:
             self.heading_failure_reason='imu_epoch_changed'
         elif self.head.get('imu_zero_cw_deg') is None:self.heading_failure_reason='heading_reference_invalid'
-        elif not sample.get('valid'):self.heading_failure_reason='imu_unavailable'
-        elif (any(type(v) not in (int,float) or not math.isfinite(v) for v in (stamp,yaw)) or
-                not 0<=time.time()-stamp<=CONTROL['feedback_max_age_s']):self.heading_failure_reason='imu_stale'
+        elif not sample.get('valid'):
+            self.heading_failure_reason='imu_stale' if sample.get('reason')=='imu_stale' else 'imu_unavailable'
+        elif (any(type(v) not in (int,float) or not math.isfinite(v) for v in (stamp,feedback_time,yaw)) or
+                not all(0<=time.time()-v<=CONTROL['feedback_max_age_s'] for v in (stamp,feedback_time))):
+            self.heading_failure_reason='imu_stale'
         if self.heading_failure_reason:
             return None,'UNAVAILABLE'
-        self.control_yaw_time=stamp
+        self.control_yaw_time=min(stamp,feedback_time)
         angle=math.radians(self.head['visual_zero_world_deg']+wrap_degrees(self.head['imu_zero_cw_deg']-yaw))
         return [math.cos(angle),-math.sin(angle)],'IMU_YAW'
 
@@ -298,6 +351,8 @@ class ObserverSession:
         self.head_speed.reset()
         self.nose_px=self.speed_time=self.speed_mps=None
         self.velocity.reset()
+        self.estimator={}
+        if self.planar_kf is not None:self.planar_kf.reset()
 
     def clear_path(self):
         self.stop_auto()
@@ -598,6 +653,8 @@ class ObserverSession:
         if camera_exposure is not None:self.exposure=camera_exposure['readback']
         pose=dict(self.pose);fresh=self.replay or self.frame is not None and time.time()-self.received_at<=.6
         if not fresh:pose={'valid':False,'reason':'STALE_FRAME'}
+        estimator=dict(self.estimator)
+        if estimator and not fresh:estimator.update(valid=False,source='STALE_FRAME')
         latest=self.bridge.get_yaw_sample() if not self.replay else {'valid':False,'source':'REPLAY_NOT_PAIRED'}
         latest_time=latest.get('sample_time')
         if latest.get('valid') and (type(latest_time) not in (int,float) or not 0<=time.time()-latest_time<=CONTROL['feedback_max_age_s']):
@@ -642,7 +699,7 @@ class ObserverSession:
             'camera_receipt_time':self.received_at,'camera_sample_time':self.sample_time,'aligned_imu':aligned,
             'pool':{'width_m':self.field.width_m,'height_m':self.field.height_m,'calibrating':self.interaction=='POOL_CALIB',
                 'selected_points':len(self.points),'perspective':self.field.describe(self.source) if self.field.matrix is not None else None,'test':dict(self.test)},
-            'initial_heading':dict(self.head),'optical':pose,'imu':latest,
+            'initial_heading':dict(self.head),'optical':pose,'imu':latest,'estimator':estimator,
             'body_yaw':{'usable':body_yaw is not None,'yaw_deg':body_yaw,'source':'IMU_ZERO_ALIGNED'},
             'position':{'x_m':position[0],'y_m':position[1],'source':position_source,'valid':point is not None,
                 'x_px':float(pixel[0]) if pixel is not None else None,'y_px':float(pixel[1]) if pixel is not None else None,
@@ -720,6 +777,11 @@ class ObserverSession:
             row.update({key:self.guidance.get(key) for key in ('v_along_mps','v_cross_mps','course_error_deg','sideslip_deg',
                 'path_curvature_per_m','curve_heading_feedforward_deg','reference_rate_limited','along_m','seg_index',
                 'position_accepted','position_sample_time','signed_cross_track_error_m','speed_target_mps','heading_policy')})
+            row.update({'kf_'+key:estimator.get(key) for key in
+                        ('source','x_m','y_m','vx_mps','vy_mps','imu_used','measurement_age_s','reacquire_count')})
+            if self.estimator:
+                row.update(position_accepted=self.estimator['measurement_accepted'],
+                           position_sample_time=self.estimator['measurement_time'])
             row.update({key:result['tracking'].get(key) for key in ('paused','pause_reason','pause_count','target_ack_age_ms','stop_reason')})
             if self.trace_validation_enabled:
                 row.update({key:validation.get(key) for key in

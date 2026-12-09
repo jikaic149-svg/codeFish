@@ -261,7 +261,7 @@ async function pollVision(){
     if(visionState.last_task?.state==='error')robotText('vision-task-state','操作失败：'+visionState.last_task.status);
     if(visionLocalSelection&&(visionLocalSelection.selection_id!==(visionState.selection_id||'')||visionLocalSelection.process_id!==visionState.process_id||visionState.last_task?.state==='error'))clearVisionSelection();
     const initial=visionState.result?.initial_heading||{};
-    if(visionState.running&&/^\d+$/.test(visionState.source)&&initial.calibrated&&initial.imu_aligned&&initial.calibration_id!==syncedHeadingCalibration){
+    if(!automatic&&visionState.running&&/^\d+$/.test(visionState.source)&&initial.calibrated&&initial.imu_aligned&&initial.calibration_id!==syncedHeadingCalibration){
       syncedHeadingCalibration=initial.calibration_id;
       try{await service('station/heading-reference',{calibration_id:initial.calibration_id});robotText('vision-calibration-head','鱼头 0° 已同步到操控页；未发送运动指令。');}
       catch(error){robotText('vision-calibration-head','视觉零位已建立；IMU 同步失败：'+error.message);}

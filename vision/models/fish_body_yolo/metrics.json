@@ -1,27 +1,153 @@
 {
   "checkpoint": "vision/models/fish_body_yolo/best.pt",
-  "checkpoint_sha256": "e68ec1c92d3495c21204450bba808029144a8ea8e61e69b67a9789375135a9e8",
+  "checkpoint_sha256": "a694810132aaaf76cfe4f0bd56889492456896e0cbbd20d232e878553ffd71df",
   "evaluation": {
-    "new_holdout": {
-      "metrics/precision(B)": 0.9014908804124867,
-      "metrics/recall(B)": 0.84,
-      "metrics/mAP50(B)": 0.9000732804783149,
-      "metrics/mAP50-95(B)": 0.4793121885742023,
-      "fitness": 0.4793121885742023
+    "checkpoint_sha256": "a694810132aaaf76cfe4f0bd56889492456896e0cbbd20d232e878553ffd71df",
+    "native": {
+      "new_test": {
+        "metrics/precision(B)": 0.9971317128317173,
+        "metrics/recall(B)": 1.0,
+        "metrics/mAP50(B)": 0.995,
+        "metrics/mAP50-95(B)": 0.5041816742614111,
+        "fitness": 0.5041816742614111
+      },
+      "old_test": {
+        "metrics/precision(B)": 0.9954496740296884,
+        "metrics/recall(B)": 1.0,
+        "metrics/mAP50(B)": 0.995,
+        "metrics/mAP50-95(B)": 0.6069185314685315,
+        "fitness": 0.6069185314685315
+      },
+      "hard_test": {
+        "metrics/precision(B)": 0.9916482923954686,
+        "metrics/recall(B)": 1.0,
+        "metrics/mAP50(B)": 0.995,
+        "metrics/mAP50-95(B)": 0.58655,
+        "fitness": 0.58655
+      }
     },
-    "old_holdout": {
-      "metrics/precision(B)": 0.9706410371433769,
-      "metrics/recall(B)": 1.0,
-      "metrics/mAP50(B)": 0.995,
-      "metrics/mAP50-95(B)": 0.5484015873015873,
-      "fitness": 0.5484015873015873
+    "fixed_confidence": {
+      "new_test_base": {
+        "tp": 25,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1.0,
+        "recall": 1.0
+      },
+      "new_test_dark": {
+        "tp": 25,
+        "fp": 4,
+        "fn": 0,
+        "precision": 0.8620689655172413,
+        "recall": 1.0
+      },
+      "new_test_bright": {
+        "tp": 25,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1.0,
+        "recall": 1.0
+      },
+      "new_test_contrast_cw": {
+        "tp": 24,
+        "fp": 4,
+        "fn": 1,
+        "precision": 0.8571428571428571,
+        "recall": 0.96
+      },
+      "new_test_motion_ccw": {
+        "tp": 25,
+        "fp": 4,
+        "fn": 0,
+        "precision": 0.8620689655172413,
+        "recall": 1.0
+      },
+      "old_test_base": {
+        "tp": 13,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1.0,
+        "recall": 1.0
+      },
+      "old_test_dark": {
+        "tp": 13,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1.0,
+        "recall": 1.0
+      },
+      "old_test_bright": {
+        "tp": 13,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1.0,
+        "recall": 1.0
+      },
+      "old_test_contrast_cw": {
+        "tp": 13,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1.0,
+        "recall": 1.0
+      },
+      "old_test_motion_ccw": {
+        "tp": 13,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1.0,
+        "recall": 1.0
+      },
+      "hard_test_base": {
+        "tp": 8,
+        "fp": 1,
+        "fn": 0,
+        "precision": 0.8888888888888888,
+        "recall": 1.0
+      },
+      "hard_test_dark": {
+        "tp": 8,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1.0,
+        "recall": 1.0
+      },
+      "hard_test_bright": {
+        "tp": 8,
+        "fp": 1,
+        "fn": 0,
+        "precision": 0.8888888888888888,
+        "recall": 1.0
+      },
+      "hard_test_contrast_cw": {
+        "tp": 8,
+        "fp": 3,
+        "fn": 0,
+        "precision": 0.7272727272727273,
+        "recall": 1.0
+      },
+      "hard_test_motion_ccw": {
+        "tp": 8,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1.0,
+        "recall": 1.0
+      }
     }
   },
   "counts": {
-    "train": 329,
-    "old_val": 12,
-    "new_holdout": 25,
-    "old_holdout": 13
+    "train": 742,
+    "val": 19,
+    "new_test": 25,
+    "old_test": 13,
+    "hard_test": 8
   },
-  "limitation": "Small same-scene holdouts; old strict-localization metric regressed. No closed-loop acceptance."
+  "unique_train_views": 696,
+  "human_hardcase_split": {
+    "hard_train": 23,
+    "hard_val": 7,
+    "hard_test": 8,
+    "guard": 5
+  },
+  "evaluation_source": "vision/experiments/fish_body_yolo/runs/yolov8n-960-hardcases-20261209/evaluation/metrics.json",
+  "limitation": "Small same-scene historical and time-blocked holdouts. One extra box on eight raw hard-test images; full latest video partly overlaps training. No live/closed-loop acceptance."
 }

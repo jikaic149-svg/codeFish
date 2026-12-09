@@ -61,6 +61,7 @@ class Workstation:
         self.sequences = {}
         self.control_generation=0
         self.vision_sessions={}
+        self.vision_snapshot=None
         self.manual_epoch=0
         self.heading_reference=None;self.heading_goal=None;self.heading_uptime=None
         self.raw_stream = self.raw_cursor = self.raw_lost = self.raw_dropped = 0
@@ -170,6 +171,7 @@ class Workstation:
             if self.recording:
                 raise device_client.DeviceError('请先停止数据记录，再切换工作模式或设备')
             self.mode, self.host = mode, host
+            self.vision_snapshot=None
             if mode != 'simulation' and device_client.CLIENT.is_robotfish(host):
                 self.control_source = 'auto'
             self.raw_stream = self.raw_cursor = self.raw_lost = 0
@@ -303,6 +305,11 @@ class Workstation:
     def configure_control(self, action, value, session, sequence, *, client_id=None, manual_epoch=None):
         with self.command_guard:
             with self.guard:
+                if action=='recovery_stop':
+                    # A browser recovering its manual controls is not an operator STOP.
+                    if self.vision_sessions or type(manual_epoch) is not int or manual_epoch!=self.manual_epoch:
+                        return {'skipped':True,'manual_epoch':self.manual_epoch}
+                    action='stop'
                 if action=='heading_target' and manual_epoch is not None and (
                         type(manual_epoch) is not int or manual_epoch!=self.manual_epoch):
                     raise device_client.DeviceError('旧航向请求已因全停失效，请重新操作',code='manual_input_changed')
@@ -460,20 +467,40 @@ class Workstation:
                 'source':'VISUAL_HEAD_CALIBRATION' if calibration else 'MANUAL_IMU_ZERO'}
         return self.heading_reference_state(view)
 
-    def vision_telemetry(self):
+    def page_state(self,live_process=None):
+        with self.guard:
+            if live_process is not None and self.mode!='simulation' and self.host:
+                snapshot=self.vision_snapshot
+                if snapshot and snapshot[0] is live_process and 0<=time.time()-snapshot[1]['checked_at']<=.35:
+                    view=snapshot[1]
+                else:
+                    view=empty_state('robotfish_http','等待后台更新遥测')
+                return dict(view,mode=self.mode,manual_epoch=self.manual_epoch,vision_active=bool(self.vision_sessions))
         view=self.read()
+        with self.guard:return dict(view,mode=self.mode,manual_epoch=self.manual_epoch,vision_active=bool(self.vision_sessions))
+
+    def vision_telemetry(self,live_process=None):
+        with self.guard:generation=self.generation
+        view=self.read()
+        if live_process is not None:
+            with self.guard:
+                if generation==self.generation and self.host==view.get('host'):
+                    self.vision_snapshot=(live_process,view)
         feedback=view.get('attitude_control',{})
-        yaw,age=feedback.get('body_yaw_deg'),feedback.get('age_ms')
-        valid=(view.get('online') is True and feedback.get('heading_valid') is True
-               and feedback.get('body_valid') is True and all(type(v) in (int,float) and math.isfinite(v) for v in (yaw,age))
-               and 0<=age<=350)
+        yaw,age=feedback.get('device_yaw_cw_deg',feedback.get('body_yaw_deg')),feedback.get('age_ms')
+        device_valid=(view.get('online') is True and feedback.get('device_heading_valid',
+                      feedback.get('heading_valid') is True and feedback.get('body_valid') is True)
+                      and all(type(v) in (int,float) and math.isfinite(v) for v in (yaw,age)) and age>=0)
+        valid=device_valid and age<=350
         source_id=view.get('diagnostics',{}).get('uptime_ms')
         allocation=(view.get('diagnostics') or {}).get('allocation') or {}
         angle_age=view.get('imu',{}).get('age_ms')
         # body_yaw uses the filtered ANGLE sample. feedback.age_ms is the older
         # of angle/rate packets and remains the validity gate, not its timestamp.
         sample_age=angle_age if type(angle_age) in (int,float) and math.isfinite(angle_age) and angle_age>=0 else age
-        return {'valid':bool(valid),'yaw_cw_deg':yaw if valid else None,
+        return {'valid':bool(valid),'reason':'' if valid else 'imu_stale' if device_valid else 'imu_unavailable',
+                'yaw_cw_deg':yaw if valid else None,
+                'feedback_time':view.get('checked_at',time.time())-age/1000 if valid else None,
                 'sample_time':view.get('checked_at',time.time())-sample_age/1000 if valid else None,
                 'telemetry_time':view.get('checked_at'),
                 'source_id':source_id,
@@ -533,7 +560,7 @@ class Workstation:
                 return {'ready':False,'mode':None,'simulated':True,'yaw_owner':None,
                         'message':'旧内置模型不包含 S3 角度环，请使用完整透视循迹仿真脚本'}
 
-    def vision_command(self,action,payload,session,sequence):
+    def vision_command(self,action,payload,session,sequence,*,release=False):
         if action not in ('heading_target','stop'):raise device_client.DeviceError('视觉只发送航向目标或全停')
         with self.command_guard:
             with self.guard:
@@ -543,10 +570,17 @@ class Workstation:
                     raise device_client.DeviceError('视觉任务已退出或被人工接管，需要重新启动循迹',code='vision_session_changed')
                 host,binding=authorization['host'],authorization['binding']
                 if host!=self.host:raise device_client.DeviceError('视觉设备已变化',code='vision_session_changed')
-            if device_client.CLIENT.control_binding(host,session)!=binding:
-                raise device_client.DeviceError('控制会话已变化，请重新启动视觉循迹',code='control_session_changed')
-            result=device_client.CLIENT.motion_control(host,action,binding,sequence,client_id=session,via_wifi=True,**payload)
-            with self.guard:self.sequences[session]=sequence
+                if release and action=='stop':self._revoke_vision()
+            try:
+                if device_client.CLIENT.control_binding(host,session)!=binding:
+                    raise device_client.DeviceError('控制会话已变化，请重新启动视觉循迹',code='control_session_changed')
+                result=device_client.CLIENT.motion_control(host,action,binding,sequence,client_id=session,via_wifi=True,**payload)
+            except device_client.DeviceError as exc:
+                if not release and exc.code in ('control_session_changed','lora_primary_active'):
+                    with self.guard:self._revoke_vision()
+                raise
+            if not release:
+                with self.guard:self.sequences[session]=sequence
             return result
 
     def target(self, axes, session, sequence, source=None, *, client_id=None, manual_epoch=None):

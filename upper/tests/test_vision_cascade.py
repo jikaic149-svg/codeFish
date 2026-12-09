@@ -16,6 +16,7 @@ import numpy as np
 ROOT=Path(__file__).resolve().parents[2]
 sys.path[:0]=[str(ROOT/'upper/src'),str(ROOT/'vision/src')]
 import device_client
+import robotfish
 from path_guidance import PathGuidance
 from station import Workstation
 from vision_speed import VisualSpeedLoop
@@ -162,6 +163,40 @@ class WorkstationTests(unittest.TestCase):
             result=station.vision_telemetry()
         self.assertTrue(result['valid']);self.assertAlmostEqual(result['sample_time'],9.9)
         self.assertEqual(result['yaw_cw_deg'],25.)
+
+    def test_logged_latency_local_imu_age_and_passive_page_refresh(self):
+        station=Workstation();station.host='fixture';process=object()
+        for local,rtt,heading,expected in [(10,276.18,True,''),(10,340,True,''),(10,341,True,'imu_stale'),
+                (201,1,True,'imu_unavailable'),(-1,100,True,'imu_unavailable'),(10,79,False,'imu_unavailable')]:
+            with self.subTest(local=local,rtt=rtt,heading=heading),patch('station.time.time',return_value=10.):
+                view=robotfish.normalize({'version':1,'attitude_control':{'age_ms':local,'maximum_age_ms':200,
+                    'heading_valid':heading,'body_valid':True,'body_yaw_deg':25.}},station.host,rtt)
+                with patch.object(station,'read',return_value=view) as read:
+                    result=station.vision_telemetry(process)
+                    self.assertEqual(result['reason'],expected);self.assertEqual(result['valid'],not expected)
+                    if not expected:self.assertAlmostEqual(result['sample_time'],10.-(local+rtt)/1000)
+                    for _ in range(30):self.assertEqual(station.page_state(process)['checked_at'],10.)
+                    self.assertFalse(station.page_state(object())['online'])
+                    with patch('station.time.time',return_value=10.36):self.assertFalse(station.page_state(process)['online'])
+                    read.assert_called_once_with()
+
+    def test_browser_recovery_never_stops_mission_but_operator_can(self):
+        station,client=self.setup_client();calls=[]
+        client.motion_control=lambda *args,**kw:calls.append(args[1]) or {'accepted':True}
+        with patch('station.device_client.CLIENT',client):
+            station.prepare_vision('vision-test',1);epoch=station.manual_epoch
+            station.vision_command('stop',{},'vision-test',2) # pause, not release
+            self.assertTrue(station.configure_control('recovery_stop',None,'page',1,manual_epoch=epoch)['skipped'])
+            station.vision_command('heading_target',dict(heading_cw_deg=25,surge_pct=10),'vision-test',3)
+            self.assertEqual(calls,['stop','stop','heading_target'])
+            station.configure_control('stop',None,'page',2)
+            self.assertFalse(station.vision_sessions)
+            self.assertTrue(station.configure_control('recovery_stop',None,'page',3,manual_epoch=epoch)['skipped'])
+            with self.assertRaises(device_client.DeviceError):station.vision_command('stop',{},'vision-test',4)
+            station.prepare_vision('vision-next',1)
+            station.vision_command('stop',{},'vision-next',2,release=True)
+            self.assertFalse(station.vision_sessions)
+            self.assertTrue(station.configure_control('recovery_stop',None,'page',4,manual_epoch=station.manual_epoch)['accepted'])
 
     def test_measured_speed_cannot_start_with_old_heading_allocation(self):
         station,client=self.setup_client();calls=[]

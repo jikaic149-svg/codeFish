@@ -254,11 +254,11 @@ class ObserverTests(unittest.TestCase):
             now[0]+=.08
             return {'accepted':True}
         comm=WorkstationComm(SimpleNamespace(parent=parent),start_sender=False);comm.authorized=True
-        comm._udp_latest={'heading_cw_deg':10.,'power_percent':30.,'brake':False}
+        comm._udp_latest={'heading_cw_deg':10.,'power_percent':30.,'brake':False,'yaw_expires_at':.35}
         def wait(delay):
-            waits.append(delay);now[0]+=delay;comm._udp_latest_t=now[0]
+            waits.append(delay);now[0]+=delay;comm._udp_latest_t=now[0];comm._udp_latest['yaw_expires_at']=now[0]+.35
         comm._stop=SimpleNamespace(is_set=lambda:len(starts)>=5,wait=wait)
-        with patch('web_runtime.time.monotonic',side_effect=lambda:now[0]):
+        with patch('web_runtime.time.monotonic',side_effect=lambda:now[0]),patch('web_runtime.time.time',side_effect=lambda:now[0]):
             comm._send()
             self.assertEqual(comm.sent_targets,5)
             np.testing.assert_allclose(starts,[0,.1,.2,.3,.4],atol=1e-9)
@@ -487,6 +487,9 @@ class ObserverTests(unittest.TestCase):
                 row=next(csv.DictReader(stream))
             np.testing.assert_allclose([float(row['x_m']),float(row['y_m'])],expected,atol=1e-5)
             self.assertEqual(row['position_source'],'YOLO_BOX_CENTRE')
+            self.assertEqual(row['kf_source'],'MEASUREMENT')
+            np.testing.assert_allclose([float(row['kf_x_m']),float(row['kf_y_m'])],expected,atol=1e-5)
+            self.assertEqual(row['position_accepted'],'True')
             session.detection.position=(525,250)
             np.testing.assert_array_equal(session.raw_overlay(frozen)[250,500],[0,0,255])
             session.publish()
@@ -498,6 +501,8 @@ class ObserverTests(unittest.TestCase):
             session.detection.position=(525,250);session.received_at=now-2.;session.publish()
             self.assertFalse(bridge.result['position']['valid'])
             self.assertIsNone(bridge.result['position']['x_px'])
+            self.assertFalse(bridge.result['estimator']['valid'])
+            self.assertEqual(bridge.result['estimator']['source'],'STALE_FRAME')
             session.received_at=time.time();session.field=PoolPerspective();session.publish()
             self.assertFalse(bridge.result['position']['valid'])
             self.assertEqual(bridge.result['position']['x_px'],525.)
@@ -537,8 +542,10 @@ class ObserverTests(unittest.TestCase):
                 lost=SimpleNamespace(metrics={},position=None,confidence=0.)
                 with patch.object(session.tracker,'update',return_value=lost):
                     session.accept_frame(8,now,image)
-                self.assertFalse(session.automatic or session.tracking)
-                self.assertEqual(session.comm.stop_now.call_count,2)
+                # A single missing frame now uses the bounded KF prediction, not an immediate STOP.
+                self.assertTrue(session.automatic and session.tracking)
+                self.assertEqual(session.estimator['source'],'PREDICTION')
+                self.assertEqual(session.comm.stop_now.call_count,1)
 
     def test_replay_never_pairs_live_imu_and_preview_off_keeps_observer_ready(self):
         with tempfile.TemporaryDirectory() as folder,patch.dict(os.environ,{'ROBOFISH_PARENT_TOKEN':'fixture','ROBOFISH_VISION_TOKEN':'fixture'}):

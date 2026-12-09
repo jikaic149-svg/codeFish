@@ -1,0 +1,12 @@
+{
+  "selected_experiment": "yolov8n-960-incremental-20261206",
+  "source_checkpoint": "vision/experiments/fish_body_yolo/runs/yolov8n-960-incremental-20261206/train/weights/best.pt",
+  "checkpoint_sha256": "e68ec1c92d3495c21204450bba808029144a8ea8e61e69b67a9789375135a9e8",
+  "last_checkpoint_sha256": "73f56e78efbf1cb55393140ab4f735396014ec6cdce15361ce3d913aeda27fb7",
+  "previous_checkpoint_sha256": "ae165099153b8fac0db3d1833800801d111990fa0137e8d8cab6f81963114fb6",
+  "backup": "vision/models/fish_body_yolo/archive/ae165099153b8fac",
+  "deployed_utc": "2026-12-06T12:02:35.718467+00:00",
+  "reason": "User requested the latest reviewed incremental best.pt, not the final-epoch last.pt.",
+  "preprocessing": "none",
+  "restart_required": true
+}
