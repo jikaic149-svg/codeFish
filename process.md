@@ -1,32 +1,32 @@
 # 当前项目进度
 
-更新日期：2026-12-10。此文件只保存当前有效状态，不再逐条追加完整开发经过。
+更新日期：2026-12-12。此文件只保存当前有效状态，不再逐条追加完整开发经过。
 
 ## 阅读与记录规则
 
-- 后续 AI 先读本文件，再按任务读 [README](README.md) 与相关源码；需要历史依据时才查 [history 索引](docs/history/README.md)，不要默认通读全部历史。
-- 每次任务的详细记录写入 `docs/history/YYYY-MM-DD/process.md`，同日追加，保留需求、决策、验证结果和未完成项；无明确日期的旧记录放入 `undated/`，不猜日期。
-- 本文件只更新当前结论、最近验证和下一步，建议控制在 60 行内；历史参数、失败试验和已撤回方案不能覆盖当前源码。
-- 文件治理：未经用户明确要求，不在项目内新增报告、导出或临时文件／目录；优先修改已有文件、复用已有层级。该规则与按日归档方式已写入本机 `tidy-skill`，不另建项目规则文件。
+- 后续 AI 与协作同事先读本文件，再按任务读 [README](README.md) 与相关源码；需要历史依据时才查 [history 索引](docs/history/README.md)，不默认通读全部历史。
+- **工作留痕（必达）**：凡完成实质性代码修改、参数调整、固件构建或专项诊断/仿真，收尾前须同步更新本文件（建议 ≤60 行）并按日追加详细经过至 `docs/history/YYYY-MM-DD/process.md`，保留需求、决策依据、产物哈希、验证结论与边界；严禁在项目根目录另建散落总结文档。该规范已固化至本机 `gemini-lead-architect`、`~/.codex/AGENTS.md` 与 `tidy-skill`。
+- 历史参数、失败试验与已撤回方案不能冒充当前策略；区分软件单测、离线仿真、目标编译与实鱼水测边界。
 
 ## 当前实现与约束
 
-- 固件源码版本 `2.8.0-prop-surge-tail-rudder`（分配配置 `prop_surge_tail_bias`），上位机 `workstation-37-layout`；不据此推断设备当前烧录版本，启动新循迹前需先刷写本版固件。
-- `main/` 为固件；`upper/src/` 为后台、`upper/web/` 为网页，入口仍为 `upper/start.cmd`；`vision/src/` 为视觉代码，配置在 `vision/configs/`，模型在 `vision/models/`，训练与评估在 `vision/experiments/`。
-- 自动循迹架构（已去除 Phase-1 切桨补丁与双层引导套娃）：PC 平面 KF（含图像时刻 IMU 转向预测、0.4s 预测上限与两帧重捕获）→ 统一 `PathGuidance`（自适应圆角、巡航 `0.14 m/s`、弯道最低水流速度 `0.06 m/s`、弯前平滑减速包络与切向横偏航向参考）→ Wi-Fi 航向/推进目标 → S3 本地 yaw PID（2.5/0.02/0.1、死区 ±1°、增益 1.5）。
-- 固件航向分配：双桨同相严格跟随 `surge`（差动=0，`surge=0` 时桨与尾摆驱动均为 0）；鱼尾由单旋钮 `kHeadingTailDriveRatio` 控制（默认 `0.40f` 遥控式自然轻摆，12–20% 巡航对应 5.5°–7.1° 摆幅且满 24° 偏置不超 32° 限位；设为 `0.0f` 即纯静态尾舵，`kHybridTailAmplitudeGain=1.0f`、等比共享行程、偏置与摆幅包络独立推进）。遥测 `allocation` 与 CSV 均分列原始偏航 `raw_yaw_pct`、限速前目标 `target_common_pct` 与已提交值。
-- 保留用户既有 `pool_calibration.local.json`、STOP/急停、租约、输出故障保护与遥控三模式原行为；`kLeaseMs=0` 保持最后目标，断网时 PC 请求全停不保证送达。
+- 固件源码版本 `2.8.0-prop-surge-tail-rudder`（分配配置 `prop_surge_tail_bias`，最新提交 `1e6cc73` 已推送至 `origin/main`），最新离线编译 OTA 镜像：`build/releases/RobotFish-ESP32S3-OTA-20261212-013217.bin`（959,792 B，SHA256 `ce6c303077cb819fc6a0b38e64431b650ba97238bd747de403505fccd68d09aa`）；启动新循迹前需先刷写本版镜像并重启 `upper/start.cmd`。
+- 场地当前配置为 **3.5×1.3 米**（斜射相机只需标定镜头内完整可见的水线矩形真实长宽，无需测相机高度）。
+- 自动循迹架构（已彻底移除固件 22% 转向强摆与上位机 8% 弯道暗中保底补丁）：
+  - **视觉与引导**：PC 平面 KF（IMU 弧线预测、`0.4 s` 预测窗、两帧重捕获 + 同池物理可达单鱼 `track_id` 无缝续接）→ 统一 `PathGuidance`（画线松手即检出 `< 0.50 m` 急弯并在画面红圈标注、巡航 `0.14 m/s`、弯道最低水流目标 `0.06 m/s`）→ 正规 `VisualSpeedLoop` 速度闭环 → Wi-Fi 航向/油门目标 → S3 本地 yaw PID（`2.5/0.02/0.1`、死区 `±1°`、增益 `1.5`）。
+  - **固件执行分配**：双桨差速固定 `0`（纯推进），鱼尾偏置绝对优先（`preserveTailBias=true`、满舵前 `26°`/后 `36°`，`heading_bias_priority_supported=true`），摆尾驱动严格线性等于 `0.40 × surge`；上位机 `station.py` 已补齐 `target_common_pct`、`raw_yaw_pct` 三态遥测透传。
+  - **明确边界**：不引入双桨差速转向，不做视觉航向修正 IMU；保留 `kLeaseMs=0`（断网时 PC 请求全停不保证送达）。
 
 ## 近期完成与验证
 
-- 2026-12-10 按用户确认将当前场地尺寸改为 **3.5×1.3 米**：同步视觉启动/复用标定、动力测量记录与页面；保留既有四角并重算本地透视矩阵，历史 CSV/JSON 不改。视觉需重启并重新点选鱼头后使用；离线验证见[当日记录](docs/history/2026-12-10/process.md)。
-- 2026-12-09 重构前先提交本地 Git 快照 `393abcb`，随后完成全链路去“屎山”重构、标定失败解冻修复与底层编码 Skill 升级：移除固件 `12%/55%/40%` 切桨补丁、默认启用 `kHeadingTailDriveRatio = 0.40f` 自然轻摆、解除摆幅包络抢占、修复 LoRa 旧按键接管状态残留；合并上位机 `PathGuidance` 双层套娃并保留弯道 `0.06 m/s` 最低尾舵水流速度；修复 `HEAD_DIRECTION / MARKER_ROI / POOL_CALIB` 无效标定抛出异常后画面永久冻结卡死的 Bug；同步 `station.py` 握手契约、CSV 三态遥测列与前端/文档；将反“屎山”代码书写逻辑固化进 `~/.codex/AGENTS.md`、`embedded-firmware-workflow`、`ponytail` 与 `gemini-lead-architect`。验证：固件主机 C++ 断言（`0.40f` 与 `0.0f` 及模式键回归）PASS；ESP32-S3 完整编译链接 PASS，产出 OTA 镜像 `build/releases/RobotFish-ESP32S3-OTA-20261210-003728.bin`（959,216 B）；上位机/视觉核心回归 **73/73 PASS**（全量 14 组含新增解冻用例 117 项）、`audit_host_logic.py` **8/8 PASS**、`node --check upper/web/workstation.js` PASS。详见[当日记录](docs/history/2026-12-09/process.md)与[循迹说明](docs/guides/vision-control.md)。
-- 2026-12-08 完成平面 KF 的 IMU 辅助弧线预测与两帧遮挡恢复，删除无调用的旧 `yaw_filter.py`；详见[当日记录](docs/history/2026-12-08/process.md)。
-- 2026-12-06 完成增量 YOLO 模型部署（旧权重归档在 `vision/models/fish_body_yolo/archive/`）、独立原始录像工具与目录分层整理；详见[当日记录](docs/history/2026-12-06/process.md)。
+- **2026-12-12**：联合复盘 12-10 水测日志与全链路代码，完成单鱼换 `track_id` 连续性修复、画线急弯红圈提示、删除固件 22% 强摆与上位机 8% 保底补丁、补齐 `station.py` 遥测白名单并推送至 `origin/main`（`fb3b541`、`1e6cc73`）；完成固件主机 C++ 单调性断言 PASS、ESP32-S3 OTA 镜像编译校验 PASS、上位机核心回归 **72/72 PASS** 及 `audit_host_logic.py` **8/8 PASS**。随后基于实测辨识 40 项参数与生产 C++ `firmware_sil.dll` 完成 8 路径 × 5 工况（40 组）3-DOF 不可穿透池壁物理 SIL 闭环仿真（产物位于 `build/analysis/sim_20261212/`）。详见 [当日记录](docs/history/2026-12-12/process.md)。
+- **2026-12-10**：按实测更正场地尺寸为 `3.5×1.3 m` 并重算本地透视矩阵；详见 [当日记录](docs/history/2026-12-10/process.md)。
+- **2026-12-09**：完成全链路去套娃重构与标定失败解冻修复；详见 [当日记录](docs/history/2026-12-09/process.md)。
 
-## 未完成与下一步
+## 未完成与下一步（明天水测实操）
 
-- 本轮离线代码重构、目标编译与回归已完成；未烧录固件、未重启后台、未做实鱼水测。
-- **水下首要风险（已从实测 CSV 实锤）**：JY61P 无磁力计，在 `113904` 静止期实测漂移 `-51.8 °/min`（`094008` 为 `+62.9 °/min`）；闭环仿真确认无漂移时 9/9 完赛，但 50 °/min 漂移会在 U 弯导致出池。建议下水前先做 JY61P 上电静止自校准，并在后续授权接入“运动航迹/视觉航向慢速修正 IMU 零偏漂移”。
-- 下水验收步骤：刷入 `build/releases/RobotFish-ESP32S3-OTA-20261210-003728.bin` 并重启上位机/视觉，验证默认自然轻摆（`0.40f`）直道与单弯，再补测 10/15/20% 速度前馈表替换旧 `measured_hybrid_dynamics_20261025.json`。
-- 当前本地提交位于 `393abcb`（重构前快照），本轮重构改动尚未提交新 commit，待审阅或水测确认后提交。
+1. **刷机与重启**：刷入 `build/releases/RobotFish-ESP32S3-OTA-20261212-013217.bin`，完全关闭旧后台后重启 `upper/start.cmd`。
+2. **光照与水线标定**：遮挡水面射灯强反光，贴水线 4 胶带标定真实长宽，选鱼点头并开 CSV 静置 15 s 观察 `imu_yaw` 漂移（超过 4°–5°/15 s 需先校准再跑长路线）。
+3. **动力实测重标**：在动力标定页用当前 `0.40` 线性配方补测 `10% / 15% / 20%` 直行稳态速度与 `12%–15%` 满尾偏左右最小转弯半径，用于后续替换旧 `measured_hybrid_dynamics_20261025.json` 及整定速度环/内环参数。
+4. **画线水测验收**：避开急弯红圈且离池壁留足 `≥25 cm` 净空，依次验证直道与平滑大弯（全程录 CSV）。
+5. **仿真暴露的后续软件优化项（待确认）**：`waiting_feedback` 暂停等待窗目前为 `0.25 s`，与 `0.40 s` KF 预测及双帧确认叠加在 `0.61 s` 反光丢框下会擦边超时；可按需放宽至 `0.60 s`。
