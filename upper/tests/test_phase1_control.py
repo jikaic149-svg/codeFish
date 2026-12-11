@@ -66,7 +66,7 @@ class GuidanceControlTests(unittest.TestCase):
         self.assertTrue(info_u['rounded'])
         self.assertGreaterEqual(info_u['achieved_min_radius_m'], 0.38)
 
-    def test_speed_loop_coasts_on_approach_but_preserves_flow_in_turn(self):
+    def test_speed_loop_coasts_on_overspeed_and_drives_on_underspeed(self):
         cfg = load_control_config()
         loop = VisualSpeedLoop(**cfg['speed'], max_age_s=cfg['feedback_max_age_s'])
         # Steady tracking at curve target keeps nominal feedforward (~10.15%).
@@ -76,17 +76,11 @@ class GuidanceControlTests(unittest.TestCase):
         self.assertEqual(loop.update(0.06, 0.14, 10.0, now=10.0), 0.0)
         # Decelerating while still overspeeding must not inject positive D-term thrust.
         self.assertEqual(loop.update(0.06, 0.12, 10.1, now=10.1), 0.0)
-        floor = cfg['speed']['turn_min_power_pct']
-        self.assertEqual(floor, 8.0)
-        self.assertEqual(loop.update(0.06, 0.14, 10.2, now=10.2, min_power_percent=floor), floor)
-        self.assertEqual(loop.update(0.06, 0.14, 10.3, now=10.3, min_power_percent=floor, brake=True), 0.0)
-        self.assertEqual(loop.update(0.0, 0.14, 10.4, now=10.4, min_power_percent=floor), 0.0)
-
-        # A positive demand below the turn floor must not wind the integral down.
-        loop = VisualSpeedLoop(reference_mps=0.5, kp=0., ki=10.)
-        for stamp in (10.0, 10.1, 10.2):
-            self.assertEqual(loop.update(0.04, 0.05, stamp, now=stamp, min_power_percent=floor), floor)
-        self.assertEqual(loop.integral, 0.0)
+        self.assertEqual(loop.update(0.06, 0.10, 10.2, now=10.2), 0.0)
+        self.assertGreater(loop.update(0.06, 0.00, 10.3, now=10.3), 0.0)
+        self.assertGreater(loop.update(0.06, 0.02, 10.4, now=10.4), 0.0)
+        self.assertEqual(loop.update(0.06, 0.02, 10.5, now=10.5, brake=True), 0.0)
+        self.assertEqual(loop.update(0.0, 0.02, 10.6, now=10.6), 0.0)
 
     def test_ilos_integral_eliminates_steady_cross_track_offset_and_live_speed_rebuilds_envelope(self):
         import math

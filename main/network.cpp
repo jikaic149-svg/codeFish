@@ -83,7 +83,7 @@ esp_err_t identity(httpd_req_t *req) {
   cJSON_AddBoolToObject(body, "yaw_pid_supported", true);
   cJSON_AddBoolToObject(body, "heading_target_supported", true);
   cJSON_AddBoolToObject(body, "heading_tail_guidance_supported", true);
-  cJSON_AddBoolToObject(body, "heading_bias_priority_supported", false);
+  cJSON_AddBoolToObject(body, "heading_bias_priority_supported", true);
   cJSON_AddStringToObject(body, "heading_allocation_profile", robofish::config::control::kHeadingAllocationProfile);
   cJSON_AddBoolToObject(body, "dynamics_calibration_supported", true);
   const auto calibration = robofish::attitude::evaluate(attitudeSettings, {}, 0, false, false, false);
@@ -155,7 +155,7 @@ esp_err_t telemetry(httpd_req_t *req) {
   cJSON_AddBoolToObject(body, "dynamics_calibration_supported", true);
   cJSON *calibration = cJSON_AddObjectToObject(body, "dynamics_calibration");
   cJSON_AddBoolToObject(body, "heading_tail_guidance_supported", true);
-  cJSON_AddBoolToObject(body, "heading_bias_priority_supported", false);
+  cJSON_AddBoolToObject(body, "heading_bias_priority_supported", true);
   cJSON_AddStringToObject(body, "heading_allocation_profile", robofish::config::control::kHeadingAllocationProfile);
   cJSON_AddBoolToObject(calibration, "active", s.control.calibrationActive);
   cJSON_AddBoolToObject(calibration, "baseline", s.control.calibration.baseline);

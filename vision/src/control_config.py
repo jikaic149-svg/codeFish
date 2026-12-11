@@ -23,7 +23,6 @@ def load_control_config():
                 raise ValueError(f'Invalid control setting: {group}.{key}')
     if (not 0<data['feedback_max_age_s']<=1 or not 0<=data.get('camera_latency_s',.3)<=2 or data['speed']['reference_mps']<=0
             or not 0<data['speed'].get('overspeed_cut_band_mps',.04)<=1
-            or not 0<=data['speed']['turn_min_power_pct']<=100
             or not 0<data['model']['confidence']<1 or data['model']['imgsz']<32
             or not 0<guidance['min_lookahead_m']<=guidance['lookahead_m']
             or not 0<guidance['heading_reference_rate_deg_s']<=180

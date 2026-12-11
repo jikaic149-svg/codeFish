@@ -277,10 +277,6 @@ class ObserverSession:
                         confirmed=self.stop_auto('arrived');self.status='自动循迹到达终点，已全停' if confirmed else '已到终点，全停未确认'
                     else:
                         target=wrap_degrees(self.head['imu_zero_cw_deg']-(math.degrees(self.guidance['psi_ref_rad'])-self.head['visual_zero_world_deg']))
-                        turn_demand=max((abs(self.guidance['path_curvature_per_m'])-1.)/.5,
-                                        (abs(self.guidance['heading_error_deg'])-15.)/10.)
-                        speed_gate=max(0.,min(1.,(.11-feedback_speed)/.03)) if feedback_speed is not None else 0.
-                        min_power=CONTROL['speed']['turn_min_power_pct']*max(0.,min(1.,turn_demand))*speed_gate
                         was_paused=bool(getattr(self.comm,'command_status',{}).get('paused'))
                         self.comm.process_tracking_error(0.,self.guidance['along_m'],self.guidance['dist_m'],
                             speed_mps=feedback_speed,speed_target_mps=self.guidance['speed_target_mps'],
@@ -288,7 +284,6 @@ class ObserverSession:
                             received_at=self.speed_time+self.camera_latency_s if self.speed_time is not None else None,
                             feedback_valid=feedback_speed is not None,
                             speed_held=(not use_kf) and self.speed_source=='white_head_forward' and self.speed_time!=self.track_time,
-                            min_power_percent=min_power,
                             target_heading_cw_deg=target,yaw_observed_at=getattr(self,'control_yaw_time',None))
                         if getattr(self.comm,'command_status',{}).get('paused'):
                             self.status='反馈短暂缺样，暂停输出并保留当前路径进度'

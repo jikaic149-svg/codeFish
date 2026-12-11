@@ -16,8 +16,7 @@
     "kd": 6.0,
     "integral_limit": 12.0,
     "max_speed_mps": 0.8,
-    "overspeed_cut_band_mps": 0.04,
-    "turn_min_power_pct": 8.0
+    "overspeed_cut_band_mps": 0.04
   },
   "guidance": {
     "lookahead_m": 0.5,

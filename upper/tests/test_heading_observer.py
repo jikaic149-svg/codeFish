@@ -575,7 +575,7 @@ class ObserverTests(unittest.TestCase):
                 self.assertEqual(session.estimator['source'],'PREDICTION')
                 self.assertEqual(session.comm.stop_now.call_count,1)
 
-    def test_turn_floor_ramps_with_turn_demand_and_only_engages_at_low_speed(self):
+    def test_overspeed_coasts_on_straights_and_in_tight_turns(self):
         with tempfile.TemporaryDirectory() as folder,patch.dict(
                 os.environ,{'ROBOFISH_PARENT_TOKEN':'fixture','ROBOFISH_VISION_TOKEN':'fixture'}):
             session,bridge=self.make_session(folder);image,_=fish()
@@ -589,11 +589,8 @@ class ObserverTests(unittest.TestCase):
                     patch.object(bridge,'get_yaw_sample') as yaw, \
                     patch.object(bridge,'parent',side_effect=AssertionError('no motion')), \
                     patch('observer_runtime.time.time') as clock:
-                for i,(curvature,error,speed,power) in enumerate((
-                        (0.,0.,.14,0.), (-2.,-30.,.14,0.), (-2.,0.,.11,0.),
-                        (-2.,0.,.095,4.), (-1.25,15.,.095,2.), (-2.,0.,.08,8.),
-                        (1.,15.,.08,0.), (-1.25,15.,.08,4.),
-                        (0.,-20.,.08,4.), (0.,-25.,.075,8.), (0.,0.,.08,0.)),1):
+                for i,(curvature,error,speed) in enumerate((
+                        (0.,0.,.14), (-2.,-30.,.14), (-2.,0.,.08), (0.,-25.,.075)),1):
                     with self.subTest(curvature=curvature,error=error,speed=speed):
                         now=1000.+i*.04
                         clock.return_value=now
@@ -603,7 +600,7 @@ class ObserverTests(unittest.TestCase):
                             'speed_target_mps':.035,'path_curvature_per_m':curvature,'heading_error_deg':error}
                         session.accept_frame(i,now,image)
                         self.assertEqual(session.comm.speed_status['state'],'tracking')
-                        self.assertAlmostEqual(session.comm.speed_status['power_percent'],power)
+                        self.assertEqual(session.comm.speed_status['power_percent'],0.)
 
     def test_replay_never_pairs_live_imu_and_preview_off_keeps_observer_ready(self):
         with tempfile.TemporaryDirectory() as folder,patch.dict(os.environ,{'ROBOFISH_PARENT_TOKEN':'fixture','ROBOFISH_VISION_TOKEN':'fixture'}):

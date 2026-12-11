@@ -103,9 +103,7 @@ struct ControlState {
     request.yawPercent = 0;
     request.preserveTailBias = true;
     const float surge = request.propulsionDrivePercent;
-    const float turnFactor = std::clamp((std::abs(yawTurn) - 40.0f) / 60.0f, 0.0f, 1.0f);
-    request.tailDrivePercent = surge > 0 ? std::max(surge * config::control::kHeadingTailDriveRatio,
-        config::control::kHeadingTurnTailDrivePercent * turnFactor) : 0.0f;
+    request.tailDrivePercent = surge * config::control::kHeadingTailDriveRatio;
   }
   void setAttitude(bool enabled) {
     if (calibrationActive) clearTarget();

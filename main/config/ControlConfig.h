@@ -9,7 +9,6 @@ namespace robofish::config::control {
 // Ratio [0,1]: 0.0f is a static rudder. At 0.40f, 12–20% cruise gives
 // 5.5°–7.1° of natural swing before steering travel is reserved.
 inline constexpr float kHeadingTailDriveRatio = 0.40f;
-inline constexpr float kHeadingTurnTailDrivePercent = 22.0f;
 inline constexpr float kHybridTailAmplitudeGain = 1.0f;
 inline constexpr const char *kHeadingAllocationProfile = "prop_surge_tail_bias";
 static_assert(kHeadingTailDriveRatio >= 0 && kHeadingTailDriveRatio <= 1);

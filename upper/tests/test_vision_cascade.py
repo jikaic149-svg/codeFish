@@ -165,10 +165,13 @@ class WorkstationTests(unittest.TestCase):
     def test_yaw_feedback_exposes_mapped_imu_with_sample_age(self):
         station=Workstation()
         with patch.object(station,'read',return_value=dict(online=True,checked_at=10.,
+                diagnostics={'allocation':{'target_common_pct':12.5,'raw_yaw_pct':-23.}},
                 attitude_control=dict(body_yaw_deg=25.,age_ms=100.,heading_valid=True,body_valid=True))):
             result=station.vision_telemetry()
         self.assertTrue(result['valid']);self.assertAlmostEqual(result['sample_time'],9.9)
         self.assertEqual(result['yaw_cw_deg'],25.)
+        self.assertEqual(result['allocation']['target_common_pct'],12.5)
+        self.assertEqual(result['allocation']['raw_yaw_pct'],-23.)
 
     def test_logged_latency_local_imu_age_and_passive_page_refresh(self):
         station=Workstation();station.host='fixture';process=object()

@@ -507,7 +507,7 @@ class Workstation:
                 'heading_reference':view.get('heading_reference') or {},
                 'actuators':dict(view.get('actuators') or {}),
                 'allocation':{key:allocation.get(key) for key in
-                    ('written_common_pct','written_differential_pct','tail_drive_pct','tail_bias_pct','tail_frequency_hz','tail_amplitude_deg',
+                    ('target_common_pct','raw_yaw_pct','written_common_pct','written_differential_pct','tail_drive_pct','tail_bias_pct','tail_frequency_hz','tail_amplitude_deg',
                      'written_tail_front_offset_deg','written_tail_rear_offset_deg','effective_tail_bias_deg','effective_tail_amplitude_deg')},
                 'control':{**(view.get('control') or {}),'lora_sequence':view.get('diagnostics',{}).get('lora',{}).get('last_sequence')},
                 'onboard':{'yaw_active':feedback.get('yaw_active') is True,
