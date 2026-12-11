@@ -86,10 +86,8 @@ class ControlTests(unittest.TestCase):
 
     def test_approach_decelerates_without_stopping_outside_arrival(self):
         guide=PathGuidance(min_speed_target_mps=.05)
-        guide.start([[0,0],[1,0]],[0,0],10.,[1,0])
-        for x in np.arange(.1,.81,.1):
-            result=guide.update([x,0],10.+x,body_heading=[1,0],speed_mps=.2)
-        result=guide.update([.72,0],11.,body_heading=[1,0],speed_mps=.2)
+        guide.start([[0,0],[1,0]],[.58,0],10.,[1,0],initial_speed_mps=.14)
+        result=guide.update([.72,0],11.,body_heading=[1,0],speed_mps=.14)
         self.assertFalse(result['arrived'])
         self.assertFalse(result['brake_request'])
         self.assertGreater(result['speed_target_mps'],0)
@@ -103,12 +101,17 @@ class WorkstationTests(unittest.TestCase):
         client=SimpleNamespace(is_robotfish=lambda host:True,
             control_binding=lambda host,radio_session=None:'connected-session',
             motion_control=lambda *args,**kwargs:dict(accepted=True),
-            robot=lambda host:dict(motion={'mode':3},attitude_control={'enabled':False,'heading_target_supported':True,'heading_tail_guidance_supported':True,'heading_allocation_profile':'hybrid_gait_tail_bias','heading_tail_amplitude_gain':1.5,'heading_bias_priority_supported':True}))
+            robot=lambda host:dict(motion={'mode':3},attitude_control={'enabled':False,
+                'heading_target_supported':True,'heading_tail_guidance_supported':True,
+                'heading_allocation_profile':'prop_surge_tail_bias','heading_tail_amplitude_gain':1.0,
+                'heading_tail_drive_ratio':0.0}))
         return station,client
 
     def test_prepare_uses_existing_session_and_manual_takeover_revokes_vision(self):
         station,client=self.setup_client();calls=[]
-        view=dict(motion={'mode':2},attitude_control={'enabled':True,'heading_target_supported':True,'heading_tail_guidance_supported':True,'heading_allocation_profile':'hybrid_gait_tail_bias','heading_tail_amplitude_gain':1.5,'heading_bias_priority_supported':True})
+        view=client.robot(station.host)
+        view['motion']['mode']=2
+        view['attitude_control']['enabled']=True
         client.robot=lambda host:view
         def command(*args,**kwargs):
             calls.append((args,kwargs))
@@ -129,7 +132,10 @@ class WorkstationTests(unittest.TestCase):
 
     def test_prepare_waits_for_mode_readback_and_preserves_onboard_angle_loop(self):
         station,client=self.setup_client();calls=[]
-        client.robot=lambda host:dict(motion={'mode':2},attitude_control={'enabled':True,'heading_target_supported':True,'heading_tail_guidance_supported':True,'heading_allocation_profile':'hybrid_gait_tail_bias','heading_tail_amplitude_gain':1.5,'heading_bias_priority_supported':True})
+        view=client.robot(station.host)
+        view['motion']['mode']=2
+        view['attitude_control']['enabled']=True
+        client.robot=lambda host:view
         client.motion_control=lambda *args,**kwargs:calls.append(args[1]) or dict(queued=True)
         with patch('station.device_client.CLIENT',client):
             self.assertFalse(station.prepare_vision('vision-test',1)['ready'])
@@ -201,9 +207,10 @@ class WorkstationTests(unittest.TestCase):
     def test_measured_speed_cannot_start_with_old_heading_allocation(self):
         station,client=self.setup_client();calls=[]
         client.robot=lambda host:dict(motion={'mode':3},attitude_control={'heading_target_supported':True,
-            'heading_tail_guidance_supported':True,'heading_allocation_profile':'prop_surge_tail_bias'})
+            'heading_tail_guidance_supported':True,'heading_allocation_profile':'hybrid_gait_tail_bias'})
         client.motion_control=lambda *args,**kwargs:calls.append(args)
-        with patch('station.device_client.CLIENT',client),self.assertRaises(device_client.DeviceError):
+        with patch('station.device_client.CLIENT',client),self.assertRaisesRegex(
+                device_client.DeviceError,r'2\.8\.0-prop-surge-tail-rudder'):
             station.prepare_vision('vision-test',1)
         self.assertFalse(calls or station.vision_sessions)
 

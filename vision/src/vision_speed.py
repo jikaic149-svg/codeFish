@@ -8,14 +8,18 @@ from pathlib import Path
 
 class VisualSpeedLoop:
     def __init__(self, reference_mps=.36, kp=60., ki=30., kd=4., integral_limit=20.,
-                 max_age_s=.25, max_speed_mps=.8, profile_file=None):
+                 max_age_s=.25, max_speed_mps=.8, profile_file=None,
+                 overspeed_cut_band_mps=.04, turn_min_power_pct=0.):
         self.reference_mps = float(reference_mps)
         self.kp, self.ki, self.kd = float(kp), float(ki), float(kd)
         self.integral_limit = float(integral_limit)
         self.max_age_s, self.max_speed_mps = float(max_age_s), float(max_speed_mps)
-        if not all(math.isfinite(v) and v >= 0 for v in (
+        self.overspeed_cut_band_mps = float(overspeed_cut_band_mps)
+        if (not all(math.isfinite(v) and v >= 0 for v in (
                 self.reference_mps, self.kp, self.ki, self.kd, self.integral_limit,
-                self.max_age_s, self.max_speed_mps)) or self.reference_mps == 0:
+                self.max_age_s, self.max_speed_mps, self.overspeed_cut_band_mps))
+                or self.reference_mps == 0 or self.overspeed_cut_band_mps == 0
+                or not 0 <= turn_min_power_pct <= 100):
             raise ValueError('Invalid visual speed-loop settings')
         self.feedforward_samples = []
         self.profile_id = None
@@ -78,7 +82,8 @@ class VisualSpeedLoop:
     def _finite(value):
         return type(value) in (int, float) and math.isfinite(value)
 
-    def update(self, target_mps, measured_mps, observed_at, *, now=None, brake=False, received_at=None):
+    def update(self, target_mps, measured_mps, observed_at, *, now=None, brake=False, received_at=None,
+               min_power_percent=0.):
         now = time.time() if now is None else now
         if brake:
             return self.reset('braking')
@@ -109,14 +114,21 @@ class VisualSpeedLoop:
             self.acceleration += elapsed/(.15+elapsed)*(measured_acceleration-self.acceleration)
         error = target_mps - measured_mps
         feedforward, feedforward_range = self._feedforward(target_mps)
+        # Bleed feedforward on overspeed; only the active-turn floor can keep thrust on.
+        overspeed = max(0., -error)
+        if overspeed > 0.:
+            feedforward *= max(0., 1. - overspeed / self.overspeed_cut_band_mps)
         # Conditional integration keeps saturation from accumulating hidden thrust.
         candidate = max(-self.integral_limit, min(self.integral_limit,
             self.integral + self.ki * error * elapsed))
         derivative = -self.kd*self.acceleration
+        if overspeed > 0. and derivative > 0.:
+            derivative = 0.
+        lower = max(0., min(min_power_percent, 100.))
         demanded = feedforward + self.kp * error + candidate + derivative
-        if 0 <= demanded <= 100 or (demanded > 100 and error < 0) or (demanded < 0 and error > 0):
+        if lower <= demanded <= 100 or (demanded > 100 and error < 0) or (demanded < lower and error > 0):
             self.integral = candidate
-        power = max(0., min(100., feedforward + self.kp * error + self.integral + derivative))
+        power = max(lower, min(100., feedforward + self.kp * error + self.integral + derivative))
         self.last_time = observed_at
         self.last_speed = measured_mps
         self.status = {'state': 'tracking', 'feedback_valid': True,

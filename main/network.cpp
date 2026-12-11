@@ -83,7 +83,7 @@ esp_err_t identity(httpd_req_t *req) {
   cJSON_AddBoolToObject(body, "yaw_pid_supported", true);
   cJSON_AddBoolToObject(body, "heading_target_supported", true);
   cJSON_AddBoolToObject(body, "heading_tail_guidance_supported", true);
-  cJSON_AddBoolToObject(body, "heading_bias_priority_supported", true);
+  cJSON_AddBoolToObject(body, "heading_bias_priority_supported", false);
   cJSON_AddStringToObject(body, "heading_allocation_profile", robofish::config::control::kHeadingAllocationProfile);
   cJSON_AddBoolToObject(body, "dynamics_calibration_supported", true);
   const auto calibration = robofish::attitude::evaluate(attitudeSettings, {}, 0, false, false, false);
@@ -155,7 +155,7 @@ esp_err_t telemetry(httpd_req_t *req) {
   cJSON_AddBoolToObject(body, "dynamics_calibration_supported", true);
   cJSON *calibration = cJSON_AddObjectToObject(body, "dynamics_calibration");
   cJSON_AddBoolToObject(body, "heading_tail_guidance_supported", true);
-  cJSON_AddBoolToObject(body, "heading_bias_priority_supported", true);
+  cJSON_AddBoolToObject(body, "heading_bias_priority_supported", false);
   cJSON_AddStringToObject(body, "heading_allocation_profile", robofish::config::control::kHeadingAllocationProfile);
   cJSON_AddBoolToObject(calibration, "active", s.control.calibrationActive);
   cJSON_AddBoolToObject(calibration, "baseline", s.control.calibration.baseline);
@@ -175,6 +175,9 @@ esp_err_t telemetry(httpd_req_t *req) {
   cJSON *allocation = cJSON_AddObjectToObject(body, "allocation");
   cJSON_AddNumberToObject(allocation, "phase_rad", s.allocation.phaseRad);
   cJSON_AddNumberToObject(allocation, "common_pct", s.allocation.commonPropulsionPercent);
+  cJSON_AddNumberToObject(allocation, "target_common_pct",
+      (s.allocation.targetFrame.leftPropulsionPercent + s.allocation.targetFrame.rightPropulsionPercent) * .5f);
+  cJSON_AddNumberToObject(allocation, "raw_yaw_pct", s.attitude.yawCorrectionPercent);
   cJSON_AddNumberToObject(allocation, "differential_pct", s.allocation.differentialPropulsionPercent);
   cJSON_AddNumberToObject(allocation, "tail_drive_pct", s.allocation.tailDrivePercent);
   cJSON_AddNumberToObject(allocation, "tail_bias_pct", s.allocation.tailBiasPercent);
@@ -266,8 +269,8 @@ esp_err_t telemetry(httpd_req_t *req) {
   cJSON_AddStringToObject(attitude, "heading_allocation_profile", robofish::config::control::kHeadingAllocationProfile);
   cJSON_AddNumberToObject(attitude, "heading_tail_drive_ratio", robofish::config::control::kHeadingTailDriveRatio);
   cJSON_AddNumberToObject(attitude, "heading_tail_amplitude_gain", robofish::config::control::kHybridTailAmplitudeGain);
-  cJSON_AddNumberToObject(attitude, "heading_prop_diff_gain", robofish::config::control::kHeadingPropDiffGain);
-  cJSON_AddNumberToObject(attitude, "heading_prop_diff_limit_pct", robofish::config::control::kHeadingPropDiffLimitPercent);
+  cJSON_AddNumberToObject(attitude, "heading_prop_diff_gain", 0);
+  cJSON_AddNumberToObject(attitude, "heading_prop_diff_limit_pct", 0);
   if (s.control.headingTargetActive) cJSON_AddNumberToObject(attitude,"requested_heading_cw_deg",s.control.headingTargetCwDegrees);
   cJSON_AddNumberToObject(attitude,"pid_period_ms",robofish::config::attitude::kYawPidPeriodMs);
   cJSON_AddNumberToObject(attitude,"yaw_max_correction_pct",robofish::config::attitude::kMaximumYawCorrectionPercent);

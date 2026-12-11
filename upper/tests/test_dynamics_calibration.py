@@ -72,7 +72,8 @@ class DynamicsTests(unittest.TestCase):
         self.assertIsNotNone(state['summary']['output_zero_time_s'])
         self.assertGreater(state['summary']['coast_distance_m'], 0)
         self.assertEqual(state['summary']['fit_quality'], 'insufficient')
-        self.assertEqual(json.loads((first_path/'metadata.json').read_text(encoding='utf-8'))['scene']['height_m'], 1.6)
+        scene = json.loads((first_path/'metadata.json').read_text(encoding='utf-8'))['scene']
+        self.assertEqual((scene['width_m'], scene['height_m']), (3.5, 1.3))
         fish = (first_path/'fish.jsonl').read_text(encoding='utf-8')
         self.assertNotIn('secret-test', fish)
         self.assertIn('[redacted]', fish)

@@ -138,7 +138,7 @@ class ObserverSession:
         self.output.mkdir(parents=True,exist_ok=True)
         configs=Path(os.environ.get('ROBOFISH_VISION_CONFIG',str(Path(__file__).resolve().parents[1]/'configs')))
         self.calibration=Path(calibration or configs/'pool_calibration.local.json')
-        self.field=PoolPerspective(3.,1.6);self.optical=OpticalBodyAxis();self.samples=AngleSamples(self.output)
+        self.field=PoolPerspective(3.5,1.3);self.optical=OpticalBodyAxis();self.samples=AngleSamples(self.output)
         self.pool_id='';self.head={};self.frame=None;self.pose={};self.detection=None
         self.index=0;self.received_at=0.;self.sample_time=None;self.track_time=0.;self.video_s=None
         self.preview=True;self.frozen=None;self.interaction=None;self.points=[];self.roi_start=None
@@ -146,7 +146,7 @@ class ObserverSession:
         self.preview_signature=None;self.preview_revision=0;self.roi_end=None
         self.processed_times=deque(maxlen=240);self.preview_times=deque(maxlen=240)
         self.dropped=0;self.eof=False;self.test={};self.status='完成场地和鱼头标定、画好路径后，可明确启动 Wi-Fi 自动循迹'
-        self.pending_size=(3.,1.6)
+        self.pending_size=(3.5,1.3)
         self.sampled_frame=None
         self.camera_latency_s=CONTROL.get('camera_latency_s',.30)
         self.preview_fps=120;self.view_mode='perspective';self.display_space='image'
@@ -175,7 +175,7 @@ class ObserverSession:
         if self.frame is None:
             if self.field.load(self.calibration,self.source,frame.shape):
                 # Reuse the saved camera corners with the confirmed pool dimensions.
-                self.field=PoolPerspective(3.,1.6).calibrate(self.field.points,frame.shape)
+                self.field=PoolPerspective(3.5,1.3).calibrate(self.field.points,frame.shape)
                 self.pool_id=uuid.uuid4().hex
         elif self.frame.shape[:2]!=frame.shape[:2]:
             self.field=PoolPerspective(self.field.width_m,self.field.height_m)
@@ -190,10 +190,15 @@ class ObserverSession:
         self.pose=self.optical.update(frame,metrics.get('body_bbox'),self.track_time,self.field,metrics.get('track_id'),self.threshold)
         position=self.position()
         identity=(self.pool_id,metrics.get('track_id'))
+        use_kf=self.planar_kf is not None and self.speed_source=='body_center'
         if position is not None and metrics.get('track_id') is not None and identity!=self.motion_id:
-            if self.automatic and self.motion_id is not None and position is not None:
-                self.stop_auto('track_changed');self.status='鱼体身份已变，已退出自动循迹'
-            self.reset_velocity()
+            continuous=(self.motion_id is not None and self.pool_id==self.motion_id[0] and
+                        (self.planar_kf.reachable_from_visual(position,self.track_time) if use_kf else
+                         self.automatic and self.guide.accepts_position(position,self.track_time)))
+            if not continuous:
+                if self.automatic and self.motion_id is not None:
+                    self.stop_auto('track_changed');self.status='鱼体身份已变，已退出自动循迹'
+                self.reset_velocity()
             self.motion_id=identity
         elif position is None:
             identity=self.motion_id
@@ -201,7 +206,6 @@ class ObserverSession:
                       if self.speed_source=='white_head_forward' else None)
         if self.speed_check is not None:
             self.speed_1s_mps=self.speed_check.update(position,self.track_time,identity)
-        use_kf=self.planar_kf is not None and self.speed_source=='body_center'
         control_position=position
         control_velocity=self.velocity.velocity
         if use_kf:
@@ -273,6 +277,10 @@ class ObserverSession:
                         confirmed=self.stop_auto('arrived');self.status='自动循迹到达终点，已全停' if confirmed else '已到终点，全停未确认'
                     else:
                         target=wrap_degrees(self.head['imu_zero_cw_deg']-(math.degrees(self.guidance['psi_ref_rad'])-self.head['visual_zero_world_deg']))
+                        turn_demand=max((abs(self.guidance['path_curvature_per_m'])-1.)/.5,
+                                        (abs(self.guidance['heading_error_deg'])-15.)/10.)
+                        speed_gate=max(0.,min(1.,(.11-feedback_speed)/.03)) if feedback_speed is not None else 0.
+                        min_power=CONTROL['speed']['turn_min_power_pct']*max(0.,min(1.,turn_demand))*speed_gate
                         was_paused=bool(getattr(self.comm,'command_status',{}).get('paused'))
                         self.comm.process_tracking_error(0.,self.guidance['along_m'],self.guidance['dist_m'],
                             speed_mps=feedback_speed,speed_target_mps=self.guidance['speed_target_mps'],
@@ -280,6 +288,7 @@ class ObserverSession:
                             received_at=self.speed_time+self.camera_latency_s if self.speed_time is not None else None,
                             feedback_valid=feedback_speed is not None,
                             speed_held=(not use_kf) and self.speed_source=='white_head_forward' and self.speed_time!=self.track_time,
+                            min_power_percent=min_power,
                             target_heading_cw_deg=target,yaw_observed_at=getattr(self,'control_yaw_time',None))
                         if getattr(self.comm,'command_status',{}).get('paused'):
                             self.status='反馈短暂缺样，暂停输出并保留当前路径进度'
@@ -358,6 +367,11 @@ class ObserverSession:
         self.stop_auto()
         self.path_px=[];self.drawing=False;self.history.clear();self.reset_velocity()
         self.guide.clear();self.guidance={};self.tracking=False;self.turn.cancel()
+
+    def turn_warning(self):
+        if not self.guide.tight_bends:return ''
+        radius=min(r for _,r in self.guide.tight_bends)
+        return f'；弯道太小：最小半径 {radius:.3f} m，低于阈值 {self.guide.min_turn_radius_m:.3f} m，鱼可能转不过来'
 
     def stop_auto(self,reason='user_stop'):
         confirmed=(self.comm.stop_now(reason) if self.comm.authorized else False) if self.automatic and self.comm else True
@@ -458,6 +472,7 @@ class ObserverSession:
                     self.status='自动循迹运行中：摆尾＋双桨共同推进，尾偏置导向'
                     if self.guide.path_geometry.get('status')=='unachievable':
                         self.status+='；期望圆角未满足空间约束，保持原绘线'
+                    self.status+=self.turn_warning()
                 elif task=='AUTO_STOP':
                     was_auto=self.automatic;confirmed=self.stop_auto();self.guidance={}
                     self.status=('自动循迹已停止并全停' if confirmed else '自动循迹已停止，全停未确认') if was_auto else '自动循迹未运行'
@@ -539,15 +554,24 @@ class ObserverSession:
                             self.status='已选择鱼体，保持完整全局画面；等待新帧后标定鱼头'
                 elif task in ('down','move','up') and self.frame is not None:
                     point=self.pointer_point(event)
-                    if task=='down':self.stop_auto();self.path_px=[point];self.drawing=True;self.tracking=False;self.guidance={}
+                    if task=='down':
+                        self.stop_auto();self.guide.clear();self.path_px=[point];self.drawing=True;self.tracking=False;self.guidance={}
+                        self.status='正在绘制路径'
                     elif self.drawing:
                         if np.linalg.norm(np.asarray(point)-self.path_px[-1])>=4 and len(self.path_px)<1000:self.path_px.append(point)
-                        if task=='up':self.drawing=False;self.status=f'已绘制 {len(self.path_px)} 个路径点，可启动自动循迹'
+                        if task=='up':
+                            self.drawing=False
+                            if self.field.matrix is not None and len(self.path_px)>=2:
+                                self.guide.prepare_geometry(self.field.transform(self.path_px))
+                            self.status=f'已绘制 {len(self.path_px)} 个路径点，可启动自动循迹'+self.turn_warning()
                 else:continue
                 state='processed'
             except (ValueError,TypeError,OSError,RuntimeError,cv2.error) as error:
                 state='error';self.status=str(error)
-                if self.interaction=='POOL_CALIB' and len(self.points)>=4:self.points=[]
+                if self.interaction in ('HEAD_DIRECTION','MARKER_ROI') or (
+                        self.interaction=='POOL_CALIB' and len(self.points)>=4):
+                    # Always unfreeze preview on failed calibration so live stream resumes.
+                    self.interaction=None;self.frozen=None;self.points=[];self.roi_start=None;self.roi_end=None
             with self.bridge.guard:self.bridge.last_task={'id':event['id'],'task':task,'state':state,'status':self.status,'tracking':self.tracking}
             self.preview_clock=0.;self.preview_signature=None
 
@@ -563,6 +587,8 @@ class ObserverSession:
         if self.guide.prepared and self.field.matrix is not None:
             displayed_path=transform_points(np.linalg.inv(self.field.matrix),self.guide.path)
         if len(displayed_path)>1:cv2.polylines(image,[np.int32(displayed_path)],False,(255,0,255),2)
+        for index,_ in self.guide.tight_bends:
+            cv2.circle(image,tuple(np.rint(displayed_path[index]).astype(int)),12,(0,0,255),2)
         if self.field.matrix is not None and len(self.history)>1:
             trail=transform_points(np.linalg.inv(self.field.matrix),list(self.history))
             cv2.polylines(image,[trail.astype(np.int32)],False,(255,200,0),2)
@@ -726,6 +752,7 @@ class ObserverSession:
             allocation=aligned.get('allocation') or {}
             validation.update(speed_1s_mps=self.speed_1s_mps if fresh else None,
                 common_pct=allocation.get('written_common_pct'),differential_pct=allocation.get('written_differential_pct'),
+                target_common_pct=allocation.get('target_common_pct'),raw_yaw_pct=allocation.get('raw_yaw_pct'),
                 tail_drive_pct=allocation.get('tail_drive_pct'),tail_bias_pct=allocation.get('tail_bias_pct'),
                 tail_frequency_hz=allocation.get('tail_frequency_hz'),tail_amplitude_deg=allocation.get('tail_amplitude_deg'),
                 effective_tail_bias_deg=allocation.get('effective_tail_bias_deg'),effective_tail_amplitude_deg=allocation.get('effective_tail_amplitude_deg'),
@@ -788,7 +815,7 @@ class ObserverSession:
                     ('speed_1s_mps','output_sample_time','curve_speed_limit_mps','curve_distance_m','curve_radius_m','curve_speed_status','curve_profile_id')})
                 row.update({'output_'+key:validation.get(key) for key in
                     ('common_pct','differential_pct','tail_drive_pct','tail_bias_pct','tail_frequency_hz','tail_amplitude_deg',
-                     'effective_tail_bias_deg','effective_tail_amplitude_deg')})
+                     'effective_tail_bias_deg','effective_tail_amplitude_deg','target_common_pct','raw_yaw_pct')})
             self.samples.write(row)
             if self.recorder is not None:
                 self.recorder.submit(self.raw_overlay(),[row.get(key) for key in SAMPLE_FIELDS],

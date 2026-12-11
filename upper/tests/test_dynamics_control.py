@@ -38,7 +38,7 @@ class DynamicsControlTests(unittest.TestCase):
         for item in self.patches: item.start()
         self.settings = dict(mode=3, motion='right', tail_drive_pct=20., tail_bias_pct=10.,
             prop_surge_pct=0., prop_diff_pct=20., baseline=False,
-            pool_width_m=3., pool_height_m=1.6, camera_height_m=2.8)
+            pool_width_m=3.5, pool_height_m=1.3, camera_height_m=2.8)
 
     def tearDown(self):
         self.recorder.close()
@@ -61,7 +61,7 @@ class DynamicsControlTests(unittest.TestCase):
             'optical': {'valid': True, 'world_deg': 0.},
             'initial_heading': {'calibrated': True, 'imu_aligned': True, 'visual_zero_world_deg': 0.},
             'body_yaw': {'usable': True, 'yaw_deg': 0.},
-            'pool': {'width_m': 3., 'height_m': 1.6, 'perspective': {'valid': True}},
+            'pool': {'width_m': 3.5, 'height_m': 1.3, 'perspective': {'valid': True}},
             'tracking': {'active': False}, 'replay': False}}
 
     def send(self, host, action, session, sequence, **payload):

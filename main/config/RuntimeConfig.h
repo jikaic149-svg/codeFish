@@ -29,7 +29,9 @@ inline constexpr float kServoStepPer10Ms = 0.9f; // Fin start/return: 90 deg/s, 
 inline constexpr float kTailStepPer10Ms = 3.0f; // 尾摆 300 deg/s，支持提高后的摆频。
 inline constexpr float kTailStaticSteeringDegrees = 32.0f; // Front joint's usable travel.
 inline constexpr float kTailAmplitudeDegrees = 25.0f;
-inline constexpr float kTailTurnBiasDegrees = 24.0f; // Jointly scaled with swing inside each joint's limits.
+inline constexpr float kTailManualTurnBiasDegrees = 24.0f; // Existing non-HeadingTarget gait.
+inline constexpr float kTailTurnBiasDegrees = 26.0f; // HeadingTarget front; leaves 6 degrees of swing.
+inline constexpr float kTailRearTurnBiasDegrees = 36.0f; // HeadingTarget rear; leaves 9 degrees of swing.
 inline constexpr float kHybridTurnTailDrivePercent = 35.0f; // Tail participation at full yaw, including zero surge.
 // Gait maximum, Hz; frequency uses sqrt(max(tail drive, turn demand)).
 // Amplitude still follows tail drive, including Hybrid's turn reduction.

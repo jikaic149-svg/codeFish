@@ -39,8 +39,8 @@ class HostLogicAudit(unittest.TestCase):
     def test_stopped_visual_sessions_do_not_fill_all_slots(self):
         view = {'motion': {'mode': 3}, 'attitude_control': {
             'heading_target_supported': True, 'heading_tail_guidance_supported': True,
-            'heading_allocation_profile': 'hybrid_gait_tail_bias',
-            'heading_tail_amplitude_gain': 1.5, 'heading_bias_priority_supported': True}}
+            'heading_allocation_profile': 'prop_surge_tail_bias',
+            'heading_tail_amplitude_gain': 1.0, 'heading_tail_drive_ratio': 0.0}}
         client = SimpleNamespace(is_robotfish=lambda host: True,
             control_binding=lambda *args: 'fixture-session', robot=lambda host: view,
             motion_control=lambda *args, **kwargs: {'accepted': True})

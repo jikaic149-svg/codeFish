@@ -12,6 +12,11 @@ struct Motion {
   uint32_t limits = 0;
 };
 
+inline float rearBiasRatio(DriveMode mode, const robofish::motion::TailRecipe &recipe) {
+  if (mode != DriveMode::Bionic && mode != DriveMode::Hybrid) return 1.0f;
+  return recipe.turnBiasDegrees != 0 ? recipe.rearTurnBiasDegrees / recipe.turnBiasDegrees : 0.0f;
+}
+
 // Pure scheduling; the parent owns phase integration and the startup envelope.
 Motion schedule(const robofish::motion::Request &request, const robofish::motion::TailRecipe &recipe, float previousAmplitudeDegrees);
 

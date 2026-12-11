@@ -363,7 +363,7 @@ class WorkstationComm:
 
     def process_tracking_error(self,cross_m,along_m,dist_m,speed_mps=None,brake_request=False,
             speed_target_mps=0.,observed_at=None,feedback_valid=False,target_heading_cw_deg=None,
-            yaw_observed_at=None,now=None,received_at=None,speed_held=False,**unused):
+            yaw_observed_at=None,now=None,received_at=None,speed_held=False,min_power_percent=0.,**unused):
         if not self.authorized:self.speed_loop.reset('not_authorized');return None
         now=time.time() if now is None else now
         yaw_fresh=(type(yaw_observed_at) in (int,float) and math.isfinite(yaw_observed_at)
@@ -372,7 +372,7 @@ class WorkstationComm:
                       and -180<=target_heading_cw_deg<=180)
         power=self.speed_loop.update(float(speed_target_mps),
             float(speed_mps) if feedback_valid and speed_mps is not None else None,observed_at,
-            now=now,brake=brake_request,received_at=received_at)
+            now=now,brake=brake_request,received_at=received_at,min_power_percent=min_power_percent)
         stopped=brake_request or speed_target_mps==0
         if not target_valid:
             self.stop_now('invalid_heading_target');return None

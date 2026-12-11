@@ -22,7 +22,7 @@ async function request(path,body,options={}){
 }
 function settings(){
   for(const id of ['tail','bias','surge','diff'])if(!$(id).reportValidity()||!Number.isFinite(Number($(id).value))||!$(id).value.trim())throw Error('请填写有效参数。');
-  const result={mode,motion,tail_drive_pct:Number($('tail').value),tail_bias_pct:Number($('bias').value),prop_surge_pct:Number($('surge').value),prop_diff_pct:Number($('diff').value),baseline:$('baseline').checked,pool_width_m:3,pool_height_m:1.6,camera_height_m:2.67};
+  const result={mode,motion,tail_drive_pct:Number($('tail').value),tail_bias_pct:Number($('bias').value),prop_surge_pct:Number($('surge').value),prop_diff_pct:Number($('diff').value),baseline:$('baseline').checked,pool_width_m:3.5,pool_height_m:1.3,camera_height_m:2.67};
   if(mode===3&&recipe==='static'&&(result.tail_drive_pct!==0||result.prop_diff_pct!==0||result.baseline))throw Error('静态尾角测量要求尾摆、桨差动均为 0，且关闭旧混合基线。');
   if(mode===3&&recipe==='swim'&&(result.tail_drive_pct!==result.prop_surge_pct||result.prop_surge_pct<0||result.prop_diff_pct!==0||result.baseline))throw Error('摆尾循迹配方要求尾摆与共同推进相同且非负，差动为0。');
   if(result.baseline&&(mode!==3||result.tail_drive_pct!==result.prop_surge_pct||result.prop_surge_pct<0||result.tail_bias_pct!==result.prop_diff_pct))throw Error('旧混合基线要求：尾摆 = 共同推进 ≥ 0，尾偏置 = 差动；请重新选择档位或调整数值。');
@@ -156,7 +156,7 @@ function canvasFrame(id){
 function emptyPlot(ctx,width,height,message){ctx.fillStyle='#84959f';ctx.textAlign='center';ctx.fillText(message,width/2,height/2);ctx.textAlign='left';}
 function drawTrajectory(samples,events){
   const {ctx,width,height}=canvasFrame('trajectory'),points=samples.filter(row=>finite(row.x_m)&&finite(row.y_m));
-  const poolWidth=Number(current.settings?.pool_width_m)||3,poolHeight=Number(current.settings?.pool_height_m)||1.6;
+  const poolWidth=Number(current.settings?.pool_width_m)||3.5,poolHeight=Number(current.settings?.pool_height_m)||1.3;
   const pad=30,scale=Math.min((width-pad*2)/poolWidth,(height-pad*2)/poolHeight),left=(width-poolWidth*scale)/2,top=(height-poolHeight*scale)/2;
   const x=value=>left+value*scale,y=value=>top+value*scale;
   ctx.strokeStyle='#e1e9ed';ctx.fillStyle='#899aa4';for(let value=0;value<=poolWidth+.001;value+=.5){ctx.beginPath();ctx.moveTo(x(value),top);ctx.lineTo(x(value),y(poolHeight));ctx.stroke();ctx.fillText(value.toFixed(1),x(value)-6,y(poolHeight)+15);}for(let value=0;value<=poolHeight+.001;value+=.5){ctx.beginPath();ctx.moveTo(left,y(value));ctx.lineTo(x(poolWidth),y(value));ctx.stroke();ctx.fillText(value.toFixed(1),left-25,y(value)+3);}ctx.fillText('m · x → / y ↓',left,top-9);ctx.strokeStyle='#b9cbd2';ctx.strokeRect(left,top,poolWidth*scale,poolHeight*scale);
@@ -246,7 +246,7 @@ async function cameraTask(task){
   try{
     await visionPointerQueue;
     if(vision.result?.tracking?.automatic)await request('vision/action',{event:{task:'AUTO_STOP'}});
-    const event=task==='POOL_SIZE'?(vision.result?.interaction==='POOL_CALIB'?{kind:'right',x:0,y:0}:{task,width_m:3,height_m:1.6}):{task};
+    const event=task==='POOL_SIZE'?(vision.result?.interaction==='POOL_CALIB'?{kind:'right',x:0,y:0}:{task,width_m:3.5,height_m:1.3}):{task};
     await request('vision/action',{event});await pollVision();
   }catch(error){cameraNotice(error.message,true);}
   finally{visionBusy=false;refreshButtons();}

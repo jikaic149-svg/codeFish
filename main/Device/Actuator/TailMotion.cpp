@@ -28,13 +28,13 @@ Motion schedule(const robofish::motion::Request &request, const robofish::motion
   if (!request.independentDrives && request.mode == DriveMode::Bionic && drive == 0)
     drive = std::abs(yaw);
   const float effective = std::clamp(drive * 0.01f * request.outputScale, 0.0f, 1.0f);
-  const float scale = std::sqrt(effective);
-  motion.amplitudeDegrees = recipe.amplitudeDegrees * scale;
+  if (effective == 0) return motion; // Zero drive keeps the bias, without gait.
+  motion.amplitudeDegrees = recipe.amplitudeDegrees * std::sqrt(effective);
   // Turning reduces common drive/amplitude, but must not also slow the gait.
   // Keep strength scaling and the existing angular-speed budget for both joints.
   const float turn = std::clamp(std::abs(yaw) * 0.01f * request.outputScale, 0.0f, 1.0f);
-  motion.frequencyHz = effective > 0 ?
-      recipe.forwardMaximumFrequencyHz * std::sqrt(request.tailFrequencyFromDrive ? effective : std::max(effective, turn)) : 0;
+  motion.frequencyHz = recipe.forwardMaximumFrequencyHz *
+      std::sqrt(request.tailFrequencyFromDrive ? effective : std::max(effective, turn));
   if (motion.amplitudeDegrees > 0) {
     const double peakSpeed = algorithm::kTwoPi * motion.frequencyHz *
         std::max(motion.amplitudeDegrees, previousAmplitudeDegrees) *
@@ -56,23 +56,26 @@ Output allocate(const robofish::motion::Request &request, const robofish::motion
   output.targetRear = geometry.tailRear.centerDegrees;
   if (request.enabled && request.tailEnabled) {
     const bool oscillating = request.mode == DriveMode::Bionic || request.mode == DriveMode::Hybrid;
+    float frontBias = biasDegrees;
+    float rearBias = biasDegrees * rearBiasRatio(request.mode, recipe);
     if (oscillating && !request.preserveTailBias) {
       // Share joint travel between steering bias and oscillation. Reserving all
       // travel for bias first can make full steering appear to freeze the tail.
       float scale = 1.0f;
-      const auto limit = [&](const robofish::motion::JointGeometry &joint, float amplitude) {
-        const float high = biasDegrees + amplitude, low = biasDegrees - amplitude;
+      const auto limit = [&](const robofish::motion::JointGeometry &joint, float bias, float amplitude) {
+        const float high = bias + amplitude, low = bias - amplitude;
         if (high > 0) scale = std::min(scale, (joint.maximumDegrees - joint.centerDegrees) / high);
         if (low < 0) scale = std::min(scale, (joint.centerDegrees - joint.minimumDegrees) / -low);
       };
-      limit(geometry.tailFront, amplitudeDegrees);
-      limit(geometry.tailRear, amplitudeDegrees * std::abs(recipe.rearAmplitudeRatio));
+      limit(geometry.tailFront, frontBias, amplitudeDegrees);
+      limit(geometry.tailRear, rearBias, amplitudeDegrees * std::abs(recipe.rearAmplitudeRatio));
       if (scale < 1) output.limits |= robofish::motion::TailLimited;
-      biasDegrees *= scale;
+      frontBias *= scale;
+      rearBias *= scale;
       amplitudeDegrees *= scale;
     }
-    const float frontCenter = boundedCenter(geometry.tailFront, biasDegrees, output.limits);
-    const float rearCenter = boundedCenter(geometry.tailRear, biasDegrees, output.limits);
+    const float frontCenter = boundedCenter(geometry.tailFront, frontBias, output.limits);
+    const float rearCenter = boundedCenter(geometry.tailRear, rearBias, output.limits);
     output.effectiveBiasDegrees = frontCenter - geometry.tailFront.centerDegrees;
     output.targetFront = frontCenter;
     output.targetRear = rearCenter;

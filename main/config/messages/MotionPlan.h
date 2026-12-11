@@ -27,7 +27,7 @@ struct Request {
   bool propulsionEnabled = true;
   bool independentTailYaw = false;
   float tailYawPercent = 0;
-  bool tailFrequencyFromDrive = false; // Explicit drive/heading commands keep yaw out of tail propulsion.
+  bool tailFrequencyFromDrive = false; // Calibration can exclude yaw from gait frequency.
   bool preserveTailBias = false; // Reserve steering travel first; use the remainder for periodic gait.
   bool fixedCalibration = false; // Independently commanded outputs; preserve mixed forward/reverse trials.
   float brakePercent = 0;  // Independent [0,100], never an authorization or STOP.

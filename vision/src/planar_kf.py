@@ -102,6 +102,12 @@ class PlanarKalmanTracker:
             Q += 2. * self.imu_yaw_std ** 2 * np.outer(j, j)
         self.P = F @ self.P @ F.T + Q
 
+    def reachable_from_visual(self, position, timestamp):
+        if self.last_meas_time is None or timestamp <= self.last_meas_time:
+            return False
+        return np.linalg.norm(position - self._visual_position) <= (
+            self.max_speed_mps * (timestamp - self.last_meas_time) + 3. * self.meas_sigma)
+
     def _confirm(self, meas, now):
         velocity = np.zeros(2)
         previous = self._candidate
@@ -111,10 +117,12 @@ class PlanarKalmanTracker:
                           np.linalg.norm(delta) <= self.max_speed_mps * dt + 3. * self.meas_sigma)
             if consistent:
                 self.reacquire_count += 1
-                velocity = delta / dt
+                # A single short inter-frame baseline is dominated by detector jitter.
+                velocity = delta / max(dt, 0.20)
                 speed = float(np.linalg.norm(velocity))
-                if speed > self.max_speed_mps:
-                    velocity *= self.max_speed_mps / speed
+                speed_limit = min(self.max_speed_mps, 0.25)
+                if speed > speed_limit:
+                    velocity *= speed_limit / speed
             else:
                 self.reacquire_count = 1
         else:
@@ -176,8 +184,7 @@ class PlanarKalmanTracker:
                 nis = float(y @ S_inv @ y)
             except np.linalg.LinAlgError:
                 nis = math.inf
-            reachable = (not expired or np.linalg.norm(meas - self._visual_position) <=
-                         self.max_speed_mps * (now - self.last_meas_time) + 3. * self.meas_sigma)
+            reachable = not expired or self.reachable_from_visual(meas, now)
             if reachable and (expired or math.isfinite(nis) and nis <= self.nis_threshold):
                 ready, velocity = self._confirm(meas, now) if self._recovering else (True, None)
                 if ready:

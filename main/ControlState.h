@@ -1,4 +1,5 @@
 #pragma once
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 #include "Mode/Motion/MotionMode.h"
@@ -76,12 +77,9 @@ struct ControlState {
     headingTargetCwDegrees=degrees;
     target={}; target.mode=DriveMode::Hybrid;
     target.surgePercent=surge; target.propulsionScale=scale*.01f;
-    // The speed loop owns every forward contribution; steering never adds gait.
+    // Surge drives both props equally; heading allocation computes the tail gait.
     target.independentDrives=true;
-    target.tailDrivePercent=surge*robofish::config::control::kHeadingTailDriveRatio;
     target.propulsionDrivePercent=surge;
-    target.tailFrequencyFromDrive=true;
-    target.preserveTailBias=true;
     target.outputScale=1; target.allowFlowAssist=false;
     target.enabled=leaseActive=true; softStopping=expired=false; lastMotionMs=now;
   }
@@ -94,36 +92,20 @@ struct ControlState {
     if (!headingTargetActive) return;
     namespace config = robofish::config;
     recipe.turnForwardReductionFraction = 0;
-    recipe.propulsion.commandScale = recipe.propulsion.yawGain = 1;
+    recipe.propulsion.commandScale = 1;
+    const float tailYawSign = config::lora::kTurnDirection * config::lora::kTailSteeringDirection;
+    recipe.tail.turnBiasDegrees = config::lora::kTailTurnBiasDegrees * tailYawSign;
+    recipe.tail.rearTurnBiasDegrees = config::lora::kTailRearTurnBiasDegrees * tailYawSign;
     request.independentTailYaw = true;
-    request.tailYawPercent = std::clamp(request.yawPercent *
-        config::attitude::kYawActuatorGain, -100.0f, 100.0f);
-    if (config::control::kHeadingDecoupledEnabled) {
-      const bool largeYaw =
-          std::abs(request.yawPercent) >= config::control::kHeadingDecoupledTurnYawPercent;
-      const bool lowSpeedMove =
-          request.propulsionDrivePercent > 0.0f &&
-          request.propulsionDrivePercent <= config::control::kHeadingLowSpeedPropCutoffPercent;
-      if (largeYaw || lowSpeedMove) {
-        // Curve / low-speed / large-yaw: cut props to eliminate coast inertia
-        // and drive the tail in its effective turning band (40% gait + bias).
-        request.propulsionDrivePercent = 0.0f;
-        request.tailDrivePercent = std::max(
-            request.tailDrivePercent, config::control::kHeadingTurnTailDrivePercent);
-      } else if (request.propulsionDrivePercent > config::control::kHeadingLowSpeedPropCutoffPercent) {
-        // Aligned straight cruise: props supply surge, tail stays quiet except trim bias.
-        request.tailDrivePercent = 0.0f;
-      } else {
-        request.propulsionDrivePercent = 0.0f;
-        request.tailDrivePercent = 0.0f;
-      }
-    }
-    // Reserve common propulsion first. A future measured differential may use
-    // only its remaining headroom, never steal speed-loop authority.
-    const float limit = std::min(config::control::kHeadingPropDiffLimitPercent,
-        std::max(0.0f, 100.0f - std::abs(request.propulsionDrivePercent)));
-    request.yawPercent = std::clamp(request.tailYawPercent *
-        config::control::kHeadingPropDiffGain, -limit, limit);
+    const float yawTurn = std::clamp(request.yawPercent * config::attitude::kYawActuatorGain,
+        -100.0f, 100.0f);
+    request.tailYawPercent = yawTurn;
+    request.yawPercent = 0;
+    request.preserveTailBias = true;
+    const float surge = request.propulsionDrivePercent;
+    const float turnFactor = std::clamp((std::abs(yawTurn) - 40.0f) / 60.0f, 0.0f, 1.0f);
+    request.tailDrivePercent = surge > 0 ? std::max(surge * config::control::kHeadingTailDriveRatio,
+        config::control::kHeadingTurnTailDrivePercent * turnFactor) : 0.0f;
   }
   void setAttitude(bool enabled) {
     if (calibrationActive) clearTarget();
@@ -131,7 +113,7 @@ struct ControlState {
     // Reuse the neutral barrier to center a tail previously driven by idle hold.
     if (attitudeEnabled && !enabled && !leaseActive) stopPending = true;
     attitudeEnabled=enabled; ++attitudeGeneration;
-    if (enabled) setMode(DriveMode::Hybrid); // Tail and both props share the yaw demand.
+    if (enabled) setMode(DriveMode::Hybrid);
   }
   static bool validCalibration(const robofish::wifi::Command &command) {
     const auto &value = command.calibration;
@@ -292,6 +274,9 @@ struct ControlState {
       return finish(ControlCode::Accepted);
     }
     cancelHeadingTarget();
+    target.independentDrives = target.independentTailYaw = false;
+    target.tailFrequencyFromDrive = target.preserveTailBias = target.fixedCalibration = false;
+    target.tailDrivePercent = target.propulsionDrivePercent = target.tailYawPercent = 0;
     switch (command.code) {
       case 1: target.surgePercent = target.yawPercent = 0; break;
       case 2: target.surgePercent = 100; target.yawPercent = 0; break;

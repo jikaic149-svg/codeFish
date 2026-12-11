@@ -361,6 +361,24 @@ class ObserverTests(unittest.TestCase):
         session=ObserverSession(source,'fixture.pt',bridge,detector=detector,output=folder,calibration=Path(folder)/'pool.json')
         return session,bridge
 
+    def test_saved_pool_corners_use_corrected_dimensions_without_reselection(self):
+        with tempfile.TemporaryDirectory() as folder,patch.dict(
+                os.environ,{'ROBOFISH_PARENT_TOKEN':'fixture','ROBOFISH_VISION_TOKEN':'fixture'}):
+            session,bridge=self.make_session(folder)
+            self.assertEqual((session.field.width_m,session.field.height_m),(3.5,1.3))
+            self.assertEqual(session.pending_size,(3.5,1.3))
+            image,_=fish()
+            corners=[[100,50],[900,20],[940,470],[60,440]]
+            PoolPerspective(3.,1.6).calibrate(corners,image.shape).save(session.calibration,session.source)
+            original=session.calibration.read_bytes()
+            with patch.object(bridge,'parent',side_effect=AssertionError('No motion commands')):
+                session.accept_frame(1,time.time(),image)
+            np.testing.assert_allclose(session.field.points,corners)
+            np.testing.assert_allclose(session.field.transform(corners),
+                [[0,0],[3.5,0],[3.5,1.3],[0,1.3]],atol=1e-6)
+            self.assertTrue(session.pool_id)
+            self.assertEqual(session.calibration.read_bytes(),original)
+
     def test_heading_arrows_and_debug_point_share_p_not_optical_centroid(self):
         with tempfile.TemporaryDirectory() as folder,patch.dict(os.environ,{'ROBOFISH_PARENT_TOKEN':'fixture','ROBOFISH_VISION_TOKEN':'fixture'}):
             session,bridge=self.make_session(folder);image,_=fish()
@@ -429,13 +447,23 @@ class ObserverTests(unittest.TestCase):
                 'onboard':{'heading_target_cw_deg':10.,'error_cw_deg':-20.,'yaw_active':True,'heading_target_active':True},
                 'actuators':{'tail1':120.,'left_esc':80.},'control':{'axes':{'surge':35.}}}
             bridge.yaw_history.extend([telemetry(now-.4,40.,100),telemetry(now-.2,20.,200)])
+            session.trace_validation_enabled=True
+            bridge.yaw_history[0]['allocation']={'written_common_pct':8.,'target_common_pct':12.5,'raw_yaw_pct':-23.}
             bridge.yaw_sample=telemetry(now,0.,300)
             session.samples.start({'observer_only':True});session.publish(write_sample=True);session.publish(write_sample=True)
             self.assertEqual(session.samples.status['rows'],1)
             self.assertTrue(bridge.result['reference_aligned'])
             self.assertEqual(bridge.result['optical']['relative_deg'],0.)
+            bridge.yaw_history[0]['allocation']={'written_common_pct':0.}
+            session.accept_frame(2,now+.01,image)
+            session.publish(write_sample=True)
             session.samples.close()
-            with Path(session.samples.status['file']).open(encoding='utf-8-sig',newline='') as stream:row=next(csv.DictReader(stream))
+            with Path(session.samples.status['file']).open(encoding='utf-8-sig',newline='') as stream:
+                row,missing=csv.DictReader(stream)
+            self.assertEqual(list(row)[-2:],['output_target_common_pct','output_raw_yaw_pct'])
+            columns=('output_raw_yaw_pct','output_target_common_pct','output_common_pct')
+            self.assertEqual([row[key] for key in columns],['-23.0','12.5','8.0'])
+            self.assertEqual([missing[key] for key in columns],['','','0.0'])
             self.assertAlmostEqual(float(row['imu_aligned_cw_deg']),30.,places=4)
             self.assertAlmostEqual(float(row['vision_relative_deg']),0.)
             self.assertAlmostEqual(float(row['vision_error_deg']),30.)
@@ -547,6 +575,36 @@ class ObserverTests(unittest.TestCase):
                 self.assertEqual(session.estimator['source'],'PREDICTION')
                 self.assertEqual(session.comm.stop_now.call_count,1)
 
+    def test_turn_floor_ramps_with_turn_demand_and_only_engages_at_low_speed(self):
+        with tempfile.TemporaryDirectory() as folder,patch.dict(
+                os.environ,{'ROBOFISH_PARENT_TOKEN':'fixture','ROBOFISH_VISION_TOKEN':'fixture'}):
+            session,bridge=self.make_session(folder);image,_=fish()
+            session.field=field_for(image)
+            session.head={'imu_zero_cw_deg':0.,'visual_zero_world_deg':0.}
+            session.automatic=True
+            session.comm=WorkstationComm(bridge,start_sender=False)
+            session.comm.authorized=True
+            with patch.object(session.planar_kf,'update') as estimator, \
+                    patch.object(session.guide,'update') as guide, \
+                    patch.object(bridge,'get_yaw_sample') as yaw, \
+                    patch.object(bridge,'parent',side_effect=AssertionError('no motion')), \
+                    patch('observer_runtime.time.time') as clock:
+                for i,(curvature,error,speed,power) in enumerate((
+                        (0.,0.,.14,0.), (-2.,-30.,.14,0.), (-2.,0.,.11,0.),
+                        (-2.,0.,.095,4.), (-1.25,15.,.095,2.), (-2.,0.,.08,8.),
+                        (1.,15.,.08,0.), (-1.25,15.,.08,4.),
+                        (0.,-20.,.08,4.), (0.,-25.,.075,8.), (0.,0.,.08,0.)),1):
+                    with self.subTest(curvature=curvature,error=error,speed=speed):
+                        now=1000.+i*.04
+                        clock.return_value=now
+                        yaw.return_value={'valid':True,'sample_time':now,'yaw_cw_deg':0.}
+                        estimator.return_value=np.array([2.,1.]),np.array([speed,0.]),True,0.,0.
+                        guide.return_value={'arrived':False,'along_m':0.,'dist_m':0.,'psi_ref_rad':0.,
+                            'speed_target_mps':.035,'path_curvature_per_m':curvature,'heading_error_deg':error}
+                        session.accept_frame(i,now,image)
+                        self.assertEqual(session.comm.speed_status['state'],'tracking')
+                        self.assertAlmostEqual(session.comm.speed_status['power_percent'],power)
+
     def test_replay_never_pairs_live_imu_and_preview_off_keeps_observer_ready(self):
         with tempfile.TemporaryDirectory() as folder,patch.dict(os.environ,{'ROBOFISH_PARENT_TOKEN':'fixture','ROBOFISH_VISION_TOKEN':'fixture'}):
             session,bridge=self.make_session(folder,'fixture.mp4');image,bbox=fish();session.field=field_for(image)
@@ -633,6 +691,40 @@ class ObserverTests(unittest.TestCase):
                 with Path(recorded['csv_path']).open(encoding='utf-8-sig',newline='') as stream:
                     self.assertEqual(len(list(csv.DictReader(stream))),5)
                 motion.assert_not_called()
+
+    def test_failed_head_body_or_pool_calibration_unfreezes_preview(self):
+        with tempfile.TemporaryDirectory() as folder,patch.dict(os.environ,{'ROBOFISH_PARENT_TOKEN':'fixture','ROBOFISH_VISION_TOKEN':'fixture'}):
+            session,bridge=self.make_session(folder);image,_=fish()
+            session.field=field_for(image);session.accept_frame(1,time.time(),image)
+            session.tracker.select=Mock(side_effect=ValueError('选区内没有可靠的 YOLO 鱼体检测'))
+            # 1) Failed HEAD_DIRECTION (clicked right on body centre -> ValueError) must unfreeze.
+            session.view_mode='raw';session.compose_preview()
+            bridge.events.put({'id':'h0','task':'HEAD_DIRECTION'});session.actions()
+            self.assertIsNotNone(session.frozen);self.assertEqual(session.interaction,'HEAD_DIRECTION')
+            bridge.events.put({'id':'h1','kind':'down','x':500/999,'y':250/499,'space':'image',
+                'selection_id':session.frozen['selection_id']})
+            session.actions()
+            self.assertEqual(bridge.last_task['state'],'error')
+            self.assertIsNone(session.frozen);self.assertIsNone(session.interaction)
+            # 2) Failed MARKER_ROI (no valid YOLO detection in box) must unfreeze.
+            bridge.events.put({'id':'m0','task':'MARKER_ROI'});session.actions()
+            self.assertIsNotNone(session.frozen);self.assertEqual(session.interaction,'MARKER_ROI')
+            sid=session.frozen['selection_id']
+            bridge.events.put({'id':'m1','kind':'down','x':.1,'y':.1,'space':'image','selection_id':sid})
+            bridge.events.put({'id':'m2','kind':'up','x':.2,'y':.2,'space':'image','selection_id':sid})
+            session.actions()
+            self.assertEqual(bridge.last_task['state'],'error')
+            self.assertIsNone(session.frozen);self.assertIsNone(session.interaction)
+            self.assertIsNone(session.roi_start);self.assertIsNone(session.roi_end)
+            # 3) Failed 4-point POOL_CALIB (collinear points) must unfreeze.
+            bridge.events.put({'id':'p0','task':'POOL_CALIB'});session.actions()
+            self.assertIsNotNone(session.frozen);self.assertEqual(session.interaction,'POOL_CALIB')
+            sid=session.frozen['selection_id']
+            for idx,x in enumerate((.1,.2,.3,.4)):
+                bridge.events.put({'id':f'p{idx+1}','kind':'down','x':x,'y':.5,'space':'image','selection_id':sid})
+            session.actions()
+            self.assertEqual(bridge.last_task['state'],'error')
+            self.assertIsNone(session.frozen);self.assertIsNone(session.interaction);self.assertEqual(session.points,[])
 
 
 if __name__=='__main__':unittest.main()

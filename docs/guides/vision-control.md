@@ -1,6 +1,8 @@
 # 画线自动循迹与视觉调试
 
-当前上位机为 `workstation-38-passive-ui`，固件为 `2.7.7-steering-priority`。默认启动只观测；绘制路径后，明确点击“开始自动循迹 · Wi-Fi”才执行路线。生产入口仍为 `vision/src/observer_runtime.py`。准备阶段检查混合摆尾配方、1.5摆幅增益和转向偏置优先能力。
+当前上位机为 `workstation-38-passive-ui`，配套固件为 `2.8.0-prop-surge-tail-rudder`。默认启动只观测；绘制路径后，明确点击“开始自动循迹 · Wi-Fi”才执行路线。生产入口仍为 `vision/src/observer_runtime.py`。
+
+自动循迹使用 `prop_surge_tail_bias`：双桨同相提供主推力，鱼尾偏置控制转向。单旋钮 `kHeadingTailDriveRatio=0.40` 默认启用遥控式自然轻摆（12–20% 巡航对应 5.5°–7.1° 柔和摆幅，满 24° 偏置仍不触 32° 限位）；设为 `0.0` 可切换纯静态尾舵。摆幅增益 `kHybridTailAmplitudeGain=1.0`。下文旧版日志中的混合摆尾配方与 1.5 倍摆幅不是当前默认值。
 
 循迹不依赖浏览器：实时相机运行时，状态页只看后台遥测快照。刷新、关页或页面重连不会全停正在执行的视觉任务；人工全停和接管仍然有效。鱼端按本地 IMU 年龄判断航向，上位机另按含 Wi-Fi 往返与缓存时间的 350 ms 门限判断能否用于引导。仅遥测迟到时，暂停输出并请求 STOP，最多保留原任务 1 s；收到有效新反馈才恢复，反复过期不会续期。鱼端明确报告无效、视觉缺样沿用各自原保护。外置定位和路径引导仍需要上位机后台；完全断链时不能保证 STOP 送达。
 
@@ -84,8 +86,8 @@
 
 ## 操作流程
 
-1. 手动升级当前 `2.7.7-steering-priority` 应用 BIN（现有产物为 `build/firmware/robotfish.bin`；历史 `artifacts/` 已按用户要求清理），重新打开 `upper/start.cmd`，连接机器鱼Wi-Fi。程序不会自动切换电脑网络。
-2. 在自动检测列表选择实时相机。场地固定3×1.6米，高度2.67米仅作为场景信息；同一相机、同一分辨率的已有四角自动复用，首次使用或相机移动后才重新选四角。
+1. 确认应用 BIN 对应 `2.8.0-prop-surge-tail-rudder` 后手动升级，重新打开 `upper/start.cmd`，连接机器鱼 Wi-Fi。程序不会自动切换电脑网络。
+2. 在自动检测列表选择实时相机。场地固定3.5×1.3米，高度2.67米仅作为场景信息；同一相机、同一分辨率的已有四角自动复用，首次使用或相机移动后才重新选四角。
 3. 在完整全局画面框选机器鱼，再选择所需视角并点击鱼头，建立视觉／IMU共同零位。鱼头标定冻结并保留当前原图或透视图，不再自动返回全局画面；透视坐标按同一矩阵反算原图。没有新鲜Wi-Fi IMU回传时先完成连接，再重新标定鱼头。
 4. 从鱼附近沿期望行进方向拖动画线，填写目标速度。已删除0.36m/s输入上限，接受有限非负值；硬件实际能达到的速度另计。
 5. 点击“开始自动循迹 · Wi-Fi”。程序先全停并关闭本机LoRa发送端，再连接Wi-Fi控制、同步零位，等待鱼端原有约3秒LoRa健康窗口释放后准备混合模式。其他LoRa发送器仍占用主控时不会启动。
@@ -245,7 +247,7 @@ coast_distance_m 表示将前向驱动归零、保留相应转向配置后到稳
 
 trace_validation 可单独启用以先收集数据。终端和CSV新增：
 - speed_1s_mps：同一目标、同一场地标定下约0.8～1.2秒的净位移／时间；是复核值，不进入速度控制。弯道上弦长会低于实际弧长，需结合轨迹判断。
-- output_common_pct、output_differential_pct：来自鱼端 last_written 的共同量／差动量。
+- `output_raw_yaw_pct` 是分配器收到的原始航向 PID 请求；`output_target_common_pct` 是限速前的共同桨目标；既有 `output_common_pct` 是已提交的共同桨命令（`written_common_pct`）。比较后两列可区分目标与实际写入的命令，两者都不是实测推力。`output_differential_pct` 仍是已提交的差动量。
 - output_tail_drive_pct、output_tail_bias_pct、output_tail_frequency_hz、output_tail_amplitude_deg：鱼端分配器的尾部命令。
 - output_sample_time：对应的鱼端遥测快照时间。
 - curve_speed_limit_mps、curve_distance_m、curve_radius_m、curve_speed_status、curve_profile_id：前方曲线和规划来源。

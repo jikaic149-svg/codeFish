@@ -111,7 +111,14 @@ def round_polyline(points, spacing_m, desired_radius_m, max_offset_m, *, adaptiv
     if len(original) < 3 or source_curvature <= 1 / desired_radius_m:
         return original, detail
     simplify_offset = min(.02, max_offset_m / 4)
-    path = _simplify(original, simplify_offset)
+    # Simplify deduplicated raw points before resampling so artificial 3 cm
+    # samples near vertices never create tiny stub legs that crush corner radii.
+    raw = np.asarray(points, dtype=np.float64).reshape((-1, 2))
+    deduped = [raw[0]]
+    for pt in raw[1:]:
+        if float(np.linalg.norm(pt - deduped[-1])) > 1e-6:
+            deduped.append(pt)
+    path = _simplify(np.asarray(deduped, dtype=np.float64), simplify_offset)
     delta = np.diff(path, axis=0)
     lengths = np.linalg.norm(delta, axis=1)
     units = delta / lengths[:, None]
@@ -124,7 +131,9 @@ def round_polyline(points, spacing_m, desired_radius_m, max_offset_m, *, adaptiv
             detail['limited_corners'] += int(abs(angle) > math.pi - .01)
             continue
         tangent = math.tan(abs(angle) / 2)
-        available = min(.49 * min(lengths[i-1], lengths[i]) / tangent,
+        prev_budget = (.95 if i == 1 else .495) * lengths[i - 1]
+        next_budget = (.95 if i == len(path) - 2 else .495) * lengths[i]
+        available = min(min(prev_budget, next_budget) / tangent,
                         (max_offset_m-simplify_offset) / (1 / math.cos(angle / 2) - 1))
         if available < desired_radius_m - 1e-6:
             if not adaptive:
@@ -265,8 +274,7 @@ class PathGuidance:
         settings = dict(control['guidance'])
         return cls(k_f=settings.pop('cross_track_gain'),
                    min_speed_target_mps=settings.pop('min_speed_mps'),
-                   tangent_tracking=control['tangent_tracking'],
-                   phase1_guidance=control.get('phase1_guidance'), **settings, **options)
+                   **settings, **options)
 
     def __init__(
         self,
@@ -285,21 +293,25 @@ class PathGuidance:
         k_f=1.20,
         k_psi=2.40,
         k_kappa=0.80,
-        k_d=0.25,
         r_max_rps=3.00,
-        v_min_mps=0.05,
-        cruise_speed_mps=0.30,
-        min_speed_target_mps=0.12,
+        cruise_speed_mps=0.14,
+        min_speed_target_mps=0.06,
         curve_speed_planner=None,
-        curve_heading_gain=1.1,
         max_curve_heading_deg=22.0,
         cross_track_filter_s=0.35,
         heading_reference_rate_deg_s=35.0,
         desired_turn_radius_m=0.0,
         path_smoothing_offset_m=0.15,
-        curve_speed_ratio=0.68,
-        tangent_tracking=None,
-        phase1_guidance=None,
+        adaptive_rounding=True,
+        min_turn_radius_m=0.50,
+        reverse_decel_mps2=0.03,
+        heading_lookahead_s=2.6,
+        lateral_damping_s=0.85,
+        turn_budget_rps=0.11,
+        fix_speed_mps=0.19,
+        fix_slack_m=0.014,
+        cross_track_integral_gain=0.0,
+        max_cross_track_integral_deg=16.0,
     ):
         self.spacing_m = float(spacing_m)
         self.lookahead_m = float(lookahead_m)
@@ -314,9 +326,6 @@ class PathGuidance:
         self.estimated_min_turn_radius_m = max(
             0.01, float(estimated_min_turn_radius_m)
         )
-        self.max_path_curvature_per_m = (
-            1.0 / self.estimated_min_turn_radius_m
-        )
         self.left_turn_radius_m = self._validated_turn_radius(
             left_turn_radius_m
         )
@@ -329,28 +338,46 @@ class PathGuidance:
             self.arrival_radius_m, float(brake_radius_m)
         )
         self.search_ahead_m = float(search_ahead_m)
-        # LOS geometry produces a reference; yaw feedback comes only from IMU.
+        # Geometry produces a reference; yaw feedback comes only from IMU.
         self.k_f = max(0.0, float(k_f))
         self.k_psi = max(0.0, float(k_psi))
         self.k_kappa = max(0.0, float(k_kappa))
-        self.k_d = max(0.0, float(k_d))
         self.r_max_rps = max(1e-3, float(r_max_rps))
-        self.v_min_mps = max(1e-3, float(v_min_mps))
-        self.cruise_speed_mps = max(0.0, float(cruise_speed_mps))
-        self.min_speed_target_mps = max(0.0, float(min_speed_target_mps))
+        self._cruise_speed_mps = max(0.0, float(cruise_speed_mps))
+        self.min_speed_target_mps = float(min_speed_target_mps)
+        if not 0 <= self.min_speed_target_mps <= self._cruise_speed_mps:
+            raise ValueError("Minimum guidance speed must be within the cruise speed")
         self.body_heading = None
-        self.body_yaw_rate_rps = 0.0
         self.curve_speed_planner = curve_speed_planner
-        self.curve_heading_gain = max(0., float(curve_heading_gain))
         self.max_curve_heading_rad = math.radians(max(0., float(max_curve_heading_deg)))
         self.cross_track_filter_s = max(0., float(cross_track_filter_s))
+        self.cross_track_integral_gain = max(0., float(cross_track_integral_gain))
+        self.max_cross_track_integral_rad = math.radians(max(0., float(max_cross_track_integral_deg)))
         self.heading_reference_rate_rps = math.radians(max(0., float(heading_reference_rate_deg_s)))
         self.desired_turn_radius_m = max(0., float(desired_turn_radius_m))
         self.path_smoothing_offset_m = max(0., float(path_smoothing_offset_m))
-        self.curve_speed_ratio = float(np.clip(curve_speed_ratio, 0., 1.))
-        self.tangent_tracking = tangent_tracking
-        self.phase1_guidance = dict(phase1_guidance) if phase1_guidance else None
+        self.adaptive_rounding = adaptive_rounding
+        self.min_turn_radius_m = min_turn_radius_m
+        self.reverse_decel_mps2 = reverse_decel_mps2
+        self.heading_lookahead_s = heading_lookahead_s
+        self.lateral_damping_s = lateral_damping_s
+        self.turn_budget_rps = turn_budget_rps
+        self.fix_speed_mps = fix_speed_mps
+        self.fix_slack_m = fix_slack_m
         self.clear()
+
+    @property
+    def cruise_speed_mps(self):
+        return self._cruise_speed_mps
+
+    @cruise_speed_mps.setter
+    def cruise_speed_mps(self, value):
+        speed = max(0.0, float(value))
+        self._cruise_speed_mps = speed
+        if self.prepared:
+            self._speed_envelope = self._build_speed_envelope()
+            if self.curve_speed_planner is not None:
+                self.curve_speed_planner.prepare(self.path, self.cumulative, self._cruise_speed_mps)
 
     @staticmethod
     def _validated_turn_radius(radius_m):
@@ -385,64 +412,71 @@ class PathGuidance:
         self.cumulative = None
         self.progress_m = 0.0
         self.segment_index = 0
-        self._turn_sign = 0.0
         self.last_result = None
         self.body_heading = None
-        self.body_yaw_rate_rps = 0.0
         self._filtered_cross_track = None
+        self._cross_track_integral = 0.0
         self._reference_timestamp = None
         self._heading_reference = None
         self._accepted_position = None
         self._accepted_speed = 0.
         self._speed_envelope = None
-        self._curvature_profile = None
+        self.tight_bends = []
         self.path_geometry = dict(source="GEOMETRIC", rounded=False)
 
     @property
     def prepared(self):
         return self.path is not None
 
-    def start(self, path_points, position, timestamp, initial_heading, *, initial_speed_mps=None):
-        previous_path, previous_progress = self.path, self.progress_m
+    def prepare_geometry(self, path_points):
         self.path_geometry = dict(source="GEOMETRIC", rounded=False)
-        p1 = self.phase1_guidance if (self.phase1_guidance and self.phase1_guidance.get('enabled')) else None
-        if self.curve_speed_planner is None or self.curve_speed_planner.profile is None:
+        planner = self.curve_speed_planner
+        if planner is None or planner.profile is None:
             path_points, self.path_geometry = round_polyline(
                 path_points, self.spacing_m, self.desired_turn_radius_m,
-                self.path_smoothing_offset_m,
-                adaptive=bool(p1 and p1.get('adaptive_rounding', True)),
-                min_radius_m=float(p1.get('min_turn_radius_m', 0.50)) if p1 else 0.0)
-        if self.curve_speed_planner is not None:
-            path_points=self.curve_speed_planner.round_path(path_points,self.spacing_m,self.cruise_speed_mps)
+                self.path_smoothing_offset_m, adaptive=self.adaptive_rounding,
+                min_radius_m=self.min_turn_radius_m)
+        else:
+            path_points = planner.round_path(path_points, self.spacing_m, self.cruise_speed_mps)
         self.path = resample_polyline(path_points, self.spacing_m)
         segments = np.diff(self.path, axis=0)
         lengths = np.linalg.norm(segments, axis=1)
         self.cumulative = np.concatenate(([0.0], np.cumsum(lengths)))
-        if self.tangent_tracking is not None:
-            self._arc_mid = .5*(self.cumulative[:-1]+self.cumulative[1:])
-            self._path_angles = np.unwrap(np.arctan2(-segments[:, 1], segments[:, 0]))
-            # A preserved hard vertex has no physical tangent radius.
-            jumps = np.abs(np.diff(self._path_angles)) > math.radians(30)
-            self._sharp_vertices = self.cumulative[1:-1][jumps]
-        self._speed_envelope = None
-        self._curvature_profile = None
-        if p1 is not None and self.tangent_tracking is not None and len(self.cumulative) >= 2:
-            self._build_phase1_envelope(p1)
-        if self.curve_speed_planner is not None:
-            self.curve_speed_planner.prepare(self.path,self.cumulative,self.cruise_speed_mps)
+        self._arc_mid = .5 * (self.cumulative[:-1] + self.cumulative[1:])
+        self._path_angles = np.unwrap(np.arctan2(-segments[:, 1], segments[:, 0]))
+        # Circumradius of each three-point window; a reversal is a zero-radius cusp.
+        turns = np.abs(np.diff(self._path_angles))
+        radii = np.full(len(turns), np.inf)
+        np.divide(np.linalg.norm(segments[:-1]+segments[1:],axis=1), 2*np.abs(np.sin(turns)),
+                  out=radii, where=turns>1e-8)
+        radii[turns >= math.pi-1e-8] = 0.
+        tight = np.flatnonzero(radii < self.min_turn_radius_m-1e-9)
+        self.tight_bends = []
+        for run in np.split(tight,np.flatnonzero(np.diff(tight)>1)+1):
+            if run.size:
+                i = run[np.argmin(radii[run])]
+                self.tight_bends.append((int(i)+1,float(radii[i])))
+        if planner is not None:
+            planner.prepare(self.path, self.cumulative, self.cruise_speed_mps)
+
+    def start(self, path_points, position, timestamp, initial_heading, *, initial_speed_mps=None):
+        previous_path, previous_progress = self.path, self.progress_m
+        self.prepare_geometry(path_points)
+        self._speed_envelope = self._build_speed_envelope()
         self.progress_m = 0.0
         self.segment_index = 0
-        self._turn_sign = 0.0
         self.last_result = None
         self.body_heading = _unit(initial_heading)
-        self.body_yaw_rate_rps = 0.0
         self._initial_progress(position, self.body_heading)
         if (previous_path is not None and previous_path.shape == self.path.shape
                 and np.allclose(previous_path, self.path) and previous_progress > self.progress_m
                 and np.linalg.norm(np.asarray(position) - self._point_at(previous_progress))
                     <= np.linalg.norm(np.asarray(position) - self._point_at(self.progress_m)) + self.spacing_m):
             self.progress_m = previous_progress
+            self.segment_index = min(len(self.path)-2, np.searchsorted(
+                self.cumulative, self.progress_m, side='right')-1)
         self._filtered_cross_track = None
+        self._cross_track_integral = 0.0
         self._accepted_position = None
         self._accepted_speed = 0.
         self._reference_timestamp = float(timestamp)
@@ -451,14 +485,13 @@ class PathGuidance:
 
     def accepts_position(self, position, timestamp):
         """Pure check against the last accepted fix, before fitting velocity."""
-        if self.tangent_tracking is None or self._accepted_position is None:
+        if self._accepted_position is None:
             return True
         dt = timestamp - self._reference_timestamp
         # The low-speed trial bound must not impose a new cruise-speed limit.
-        limit = max(self.tangent_tracking['fix_speed_mps'], 2*self.cruise_speed_mps,
-                    self._accepted_speed + .04)
+        limit = max(self.fix_speed_mps, 2*self.cruise_speed_mps, self._accepted_speed + .04)
         return dt > 0 and np.linalg.norm(position-self._accepted_position) <= (
-            self.tangent_tracking['fix_slack_m'] + dt*limit)
+            self.fix_slack_m + dt*limit)
 
     def update(
         self,
@@ -483,59 +516,30 @@ class PathGuidance:
         heading = _unit(body_heading)
         if not self.accepts_position(current, now):
             return dict(self.last_result, position_accepted=False)
-        dt = max(0., now - self._reference_timestamp) if self._reference_timestamp is not None else 0.
-        measured_speed_mps=max(0.,float(speed_mps)) if speed_mps is not None and math.isfinite(float(speed_mps)) else 0.
-        tuning = self.tangent_tracking
-        if tuning is None:
-            self._advance_progress(current)
-        else:
-            speed_cap = max(.18, 2*self.cruise_speed_mps, self._accepted_speed)
-            step = min(self.search_ahead_m, dt*(min(measured_speed_mps, speed_cap)+.05))
-            self._project_connected(current, step)
-            self._accepted_position = current.copy()
-            self._accepted_speed = measured_speed_mps
+        dt = now - self._reference_timestamp
+        speed_valid = speed_mps is not None and math.isfinite(float(speed_mps))
+        measured_speed_mps = max(0., float(speed_mps)) if speed_valid else 0.
+        speed_cap = max(self.fix_speed_mps, 2*self.cruise_speed_mps, self._accepted_speed)
+        step = min(self.search_ahead_m, dt*(min(measured_speed_mps, speed_cap)+.05))
+        self._project_connected(current, step)
+        self._accepted_position = current.copy()
+        self._accepted_speed = measured_speed_mps
         closest = self._point_at(self.progress_m)
         cross_track_m = float(np.linalg.norm(current - closest))
         off_path_ratio = float(np.clip(
             cross_track_m / self.full_attraction_error_m, 0.0, 1.0
         ))
 
-        # 用两段路径弦线而不是单个 3 cm 小段估算前方曲率，避免手绘轨迹
-        # 的像素锯齿被放大成连续左右修舵。默认分别观察 4~12 cm 和
-        # 20~32 cm 两个区间；临近终点时自动退化为末段切向。
         total_path_m = float(self.cumulative[-1])
-        sharp_corner = tuning is not None and np.any(
-            (self._sharp_vertices >= self.progress_m-.20) &
-            (self._sharp_vertices <= self.progress_m+self.curve_preview_m))
-        use_tangent = tuning is not None and not sharp_corner
-        if use_tangent:
-            curve_measure_span_m = .12
-            angles = np.interp(self.progress_m + np.array([0., .01, .13, .25, .37]),
-                               self._arc_mid, self._path_angles)
-            near_tangent = np.array((math.cos(angles[0]), -math.sin(angles[0])))
-            turns = np.diff(angles[1:])
-            path_curve_angle_rad = float(turns[0])
-            preview_curvature = float(np.max(np.abs(turns))) / curve_measure_span_m
-        else:
-            near_start_m = min(total_path_m, self.progress_m + 0.04)
-            near_end_m = min(total_path_m, self.progress_m + 0.12)
-            far_end_m = min(total_path_m, self.progress_m + self.curve_preview_m)
-            far_start_m = min(far_end_m, max(self.progress_m + 0.12, far_end_m - 0.12))
-            near_tangent = self._chord_direction(near_start_m, near_end_m)
-            far_tangent = self._chord_direction(far_start_m, far_end_m)
-            path_curve_angle_rad = math.atan2(near_tangent[1]*far_tangent[0]-near_tangent[0]*far_tangent[1],
-                                              np.dot(near_tangent, far_tangent))
-            curve_measure_span_m = max(self.spacing_m, .5*(far_start_m+far_end_m-near_start_m-near_end_m))
+        psi_path = float(self._angle_at(self.progress_m))
+        near_tangent = np.array((math.cos(psi_path), -math.sin(psi_path)))
+        path_curve_angle_rad, curve_measure_span_m = self._curve_at(self.progress_m)
         path_curvature_per_m = path_curve_angle_rad / curve_measure_span_m
         turn_radius_m, turn_radius_source = self._turn_radius_for_curvature(
             path_curvature_per_m
         )
-        curve_feedforward = float(np.clip(
-            path_curvature_per_m * max(turn_radius_m, self.desired_turn_radius_m),
-            -1.0,
-            1.0,
-        ))
-        path_curve_severity = abs(curve_feedforward)
+        radius_scale = max(turn_radius_m, self.desired_turn_radius_m)
+        path_curve_severity = min(1., abs(path_curvature_per_m) * radius_scale)
 
         # 根据前方曲率和离轨距离，在配置的最大／最小前视之间连续调整。
         lookahead_demand = max(path_curve_severity, off_path_ratio)
@@ -547,104 +551,39 @@ class PathGuidance:
             total_path_m, self.progress_m + active_lookahead_m
         )
         lookahead = self._point_at(lookahead_distance)
-        self.body_heading=heading.copy()
-        heading_source="IMU_YAW"
-        target=lookahead-current
-        body_forward_m=float(np.dot(heading,target))
-        body_left_m=float(heading[1]*target[0]-heading[0]*target[1])
-        psi_path=math.atan2(-float(near_tangent[1]),float(near_tangent[0]))
-        psi_body=math.atan2(-float(heading[1]),float(heading[0]))
-        v_along_mps = v_cross_mps = course_error_deg = sideslip_deg = None
-        if velocity is not None:
-            motion = np.asarray(velocity, dtype=float)
-            if motion.shape == (2,) and np.isfinite(motion).all():
-                # Same normal as signed_cross_track_error_m; positive means its error grows.
-                v_along_mps = float(motion @ near_tangent)
-                v_cross_mps = float(near_tangent[0]*motion[1] - near_tangent[1]*motion[0])
-                if np.linalg.norm(motion) >= .02:
-                    course = math.atan2(-float(motion[1]), float(motion[0]))
-                    course_error_deg = math.degrees(wrap_to_pi(course-psi_path))
-                    sideslip_deg = math.degrees(wrap_to_pi(course-psi_body))
-        offset=current-closest
-        signed_cross_track_error_m=float(near_tangent[0]*offset[1]-near_tangent[1]*offset[0])
-        if self._filtered_cross_track is None:
-            self._filtered_cross_track = signed_cross_track_error_m
-        previous_cross = self._filtered_cross_track
-        alpha = 1. if self.cross_track_filter_s <= 0 else -math.expm1(-dt/self.cross_track_filter_s)
-        self._filtered_cross_track += alpha * (signed_cross_track_error_m - self._filtered_cross_track)
-        cross_track_rate_mps = (self._filtered_cross_track - previous_cross) / dt if dt > 1e-6 else 0.
-        p1 = self.phase1_guidance if (self.phase1_guidance and self.phase1_guidance.get('enabled')) else None
-        if use_tangent:
-            correction = math.atan2(signed_cross_track_error_m + tuning['lateral_damping_s']*(v_cross_mps or 0.),
-                                    tuning['capture_length_m'])
-            cross_track_feedback = float(np.clip(correction, -.9, .9))
-            if p1 is not None and self._speed_envelope is not None:
-                v_for_lead = float(np.clip(
-                    v_along_mps if v_along_mps is not None else measured_speed_mps,
-                    float(p1.get('lookahead_speed_min_mps', 0.07)),
-                    float(p1.get('lookahead_speed_max_mps', 0.13)),
-                ))
-                lead_s = min(total_path_m, self.progress_m + v_for_lead * float(p1.get('heading_lookahead_s', 2.6)))
-                psi_lead = float(np.interp(lead_s, self._arc_mid, self._path_angles))
-                curve_heading = wrap_to_pi(psi_lead - psi_path)
-                raw_psi_ref = wrap_to_pi(psi_lead + cross_track_feedback)
-            else:
-                curve_heading = float(np.clip(tuning['curvature_lead_m']*path_curvature_per_m, -.48, .48))
-                raw_psi_ref = wrap_to_pi(psi_path+curve_heading+cross_track_feedback)
-        else:
-            raw_psi_ref,curve_heading,cross_track_feedback = self._chord_reference(
-                psi_path, path_curve_angle_rad, active_lookahead_m)
-        change=wrap_to_pi(raw_psi_ref-self._heading_reference)
-        allowed_change=self.heading_reference_rate_rps*dt
-        psi_ref=wrap_to_pi(self._heading_reference+float(np.clip(change,-allowed_change,allowed_change)))
-        reference_rate_limited=abs(change)>allowed_change+1e-9
-        self._heading_reference=psi_ref
-        self._reference_timestamp=max(now,self._reference_timestamp)
+        self.body_heading = heading.copy()
+        target = lookahead - current
+        body_forward_m = float(heading @ target)
+        body_left_m = float(heading[1]*target[0]-heading[0]*target[1])
+        psi_body = math.atan2(-heading[1], heading[0])
+        v_along_mps, v_cross_mps, course_error_deg, sideslip_deg = self._motion_at(
+            velocity, near_tangent, psi_path, psi_body)
+        offset = current - closest
+        signed_cross_track_error_m = float(near_tangent[0]*offset[1]-near_tangent[1]*offset[0])
+        cross_track_rate_mps = self._filter_cross_track(signed_cross_track_error_m, dt)
+        lead_speed = measured_speed_mps if v_along_mps is None else v_along_mps
+        raw_psi_ref, curve_heading, cross_track_feedback = self._tangent_reference(
+            psi_path, lead_speed, v_cross_mps or 0., dt)
+        psi_ref, reference_rate_limited = self._limit_heading_reference(raw_psi_ref, dt)
+        self._reference_timestamp = now
         heading_error_rad=wrap_to_pi(psi_ref-psi_body)
         heading_feedback=self.k_psi*heading_error_rad
         curve_term=self.k_kappa*measured_speed_mps*path_curvature_per_m
         curve_feedforward=float(np.clip(curve_term/self.r_max_rps,-1.,1.))
         r_cmd=heading_feedback+curve_term
         steering_demand=float(np.clip(r_cmd/self.r_max_rps,-1.,1.))
-        # Speed and angle share the same curvature and heading error.
-        if use_tangent:
-            alignment = max(0., math.cos(raw_psi_ref-psi_body))
-            if p1 is not None and self._speed_envelope is not None:
-                cut_s = min(total_path_m, self.progress_m + float(p1.get('prop_cut_lookahead_m', 0.13)))
-                env_cap = min(self.cruise_speed_mps, float(np.interp(cut_s, self.cumulative, self._speed_envelope)))
-                curve_cap_mps = float(p1.get('curve_speed_mps', 0.085))
-                if (abs(math.degrees(wrap_to_pi(raw_psi_ref - psi_body))) > float(p1.get('decouple_heading_deg', 23.0))
-                        or cross_track_m > float(p1.get('decouple_cross_track_m', 0.14))):
-                    env_cap = min(env_cap, curve_cap_mps)
-                speed_target_mps = env_cap * (.45 + .55 * alignment**2)
-            else:
-                curve_cap = min(self.cruise_speed_mps, tuning['turn_budget_rps']/max(.01, preview_curvature))
-                speed_target_mps = curve_cap*(.45+.55*alignment**2)
-        else:
-            alignment=max(0.,math.cos(heading_error_rad))
-            speed_target_mps=min(self.cruise_speed_mps,max(
-                self.min_speed_target_mps,
-                self.cruise_speed_mps*(1.-(1.-self.curve_speed_ratio)*path_curve_severity)*(.25+.75*alignment*alignment)))
         x_error_m = steering_demand * self.max_x_error_m
         control_severity = abs(steering_demand)
         endpoint_distance = float(np.linalg.norm(current - self.path[-1]))
         remaining = max(0.0, float(self.cumulative[-1]) - self.progress_m)
         drive_distance = max(remaining, endpoint_distance)
-        speed_valid = speed_mps is not None and math.isfinite(float(speed_mps))
         arrived = (
             endpoint_distance <= self.arrival_radius_m
             and remaining <= self.arrival_radius_m
         )
-        # Decelerate inside the approach radius; do not stop before reaching the arrival circle.
-        if not arrived and drive_distance<self.brake_radius_m:
-            speed_target_mps=min(speed_target_mps,max(self.min_speed_target_mps,
-                self.cruise_speed_mps*drive_distance/self.brake_radius_m))
-        curve_speed={'enabled':False,'active':False,'status':'disabled'}
-        if self.curve_speed_planner is not None:
-            speed_target_mps,curve_speed=self.curve_speed_planner.limit(self.progress_m,speed_target_mps,self.cruise_speed_mps)
-        brake_request=arrived
+        speed_target_mps, curve_speed = self._speed_target(raw_psi_ref - psi_body, drive_distance)
         result = {
-            "heading_policy": "tangent" if use_tangent else "corner_chord" if sharp_corner else "legacy",
+            "heading_policy": "tangent",
             "position_accepted": True,
             "position_sample_time": now,
             "curve_speed": curve_speed,
@@ -663,18 +602,19 @@ class PathGuidance:
             # 下发的总转向需求一致，不再单独用曲率把推进削到 20%。
             "curve_severity": control_severity,
             "path_curve_severity": path_curve_severity,
-            "curve_speed_radius_scale_m": max(turn_radius_m, self.desired_turn_radius_m),
+            "curve_speed_radius_scale_m": radius_scale,
             "path_curve_angle_deg": math.degrees(path_curve_angle_rad),
             "path_curvature_per_m": path_curvature_per_m,
             "curve_measure_span_m": curve_measure_span_m,
             "curve_feedforward": curve_feedforward,
             "heading_feedback": heading_feedback,
             "cross_track_feedback": cross_track_feedback,
+            "cross_track_integral_deg": math.degrees(self._cross_track_integral),
             "filtered_cross_track_error_m": self._filtered_cross_track,
             "curve_heading_feedforward_deg": math.degrees(curve_heading),
             "raw_psi_ref_rad": raw_psi_ref,
             "reference_rate_limited": reference_rate_limited,
-            "psi_path_rad": psi_path,
+            "psi_path_rad": wrap_to_pi(psi_path),
             "psi_body_rad": psi_body,
             "psi_ref_rad": psi_ref,
             "r_cmd_rps": r_cmd,
@@ -693,7 +633,7 @@ class PathGuidance:
                 else "STRAIGHT"
             ),
             "heading": heading.copy(),
-            "heading_source": heading_source,
+            "heading_source": "IMU_YAW",
             "lookahead_m": active_lookahead_m,
             "lookahead_demand": lookahead_demand,
             "off_path_ratio": off_path_ratio,
@@ -706,7 +646,7 @@ class PathGuidance:
             "end_distance_m": endpoint_distance,
             "speed_mps": measured_speed_mps if speed_valid else None,
             "brake_distance_m": self.brake_radius_m,
-            "brake_request": brake_request,
+            "brake_request": arrived,
             "seg_index": self.segment_index,
             "arrived": arrived,
             "settled": arrived,
@@ -714,34 +654,95 @@ class PathGuidance:
         self.last_result = result
         return result
 
-    def _build_phase1_envelope(self, p1):
-        """Offline reverse-deceleration speed envelope along the smoothed path."""
+    def _angle_at(self, arc_m):
+        return np.interp(arc_m, self._arc_mid, self._path_angles)
+
+    def _curve_at(self, arc_m):
+        # Average tangent change over a short span to suppress drawing jitter.
+        before = np.maximum(0., arc_m - .12)
+        after = np.minimum(self.cumulative[-1], arc_m + .12)
+        return self._angle_at(after) - self._angle_at(before), np.maximum(self.spacing_m, after - before)
+
+    def _build_speed_envelope(self):
         s = self.cumulative
-        n = len(s)
-        straight_cap = max(self.min_speed_target_mps, float(p1.get('straight_speed_mps', self.cruise_speed_mps)))
-        curve_cap = min(straight_cap, float(p1.get('curve_speed_mps', 0.085)))
-        decouple_kappa = max(1e-3, float(p1.get('decouple_curvature_per_m', 0.34)))
-        turn_budget = float(self.tangent_tracking.get('turn_budget_rps', 0.11))
-        decel = max(1e-4, float(p1.get('reverse_decel_mps2', 0.030)))
-        span = 0.12
-        angles = np.interp(s, self._arc_mid, self._path_angles)
-        ahead = np.interp(np.minimum(s[-1], s + span), self._arc_mid, self._path_angles)
-        behind = np.interp(np.maximum(0.0, s - span), self._arc_mid, self._path_angles)
-        denom = np.maximum(self.spacing_m, np.minimum(s[-1], s + span) - np.maximum(0.0, s - span))
-        kappa = np.abs(ahead - behind) / denom
-        self._curvature_profile = kappa
-        env = np.full(n, straight_cap, dtype=np.float64)
-        for i in range(n):
-            ki = float(kappa[i])
-            if ki >= decouple_kappa:
-                env[i] = min(env[i], curve_cap)
-            if ki > 1e-3:
-                env[i] = min(env[i], max(self.min_speed_target_mps, turn_budget / ki))
-        # Backward deceleration pass: v_i^2 <= v_{i+1}^2 + 2 * a_dec * ds
-        for i in range(n - 2, -1, -1):
-            ds = max(0.0, float(s[i + 1] - s[i]))
-            env[i] = min(env[i], math.sqrt(env[i + 1] * env[i + 1] + 2.0 * decel * ds))
-        self._speed_envelope = env
+        turn, span = self._curve_at(s)
+        curvature = np.abs(turn / span)
+        # Look forward across the smoothing half-window (0.15 m) so the speed
+        # cap reaches curve speed AT arc entry instead of 15 cm inside the bend.
+        window = max(1, int(round(.15 / max(self.spacing_m, 1e-3))))
+        if window > 1 and len(curvature) > 1:
+            curvature = np.maximum.reduce([
+                np.concatenate((curvature[k:], np.full(k, curvature[-1])))
+                for k in range(min(window + 1, len(curvature)))
+            ])
+        # v * |curvature| is yaw rate. Preserve rudder flow even if the
+        # requested geometry would exceed the nominal turn budget at the floor.
+        yaw_at_cruise = self.cruise_speed_mps * curvature
+        caps = self.cruise_speed_mps * self.turn_budget_rps / np.maximum(self.turn_budget_rps, yaw_at_cruise)
+        envelope = np.clip(caps, self.min_speed_target_mps, self.cruise_speed_mps)
+        for i in range(len(s) - 2, -1, -1):
+            next_cap = math.sqrt(envelope[i+1]**2 + 2*self.reverse_decel_mps2*(s[i+1] - s[i]))
+            envelope[i] = min(envelope[i], next_cap)
+        return envelope
+
+    def _speed_target(self, heading_error, drive_distance):
+        cap = float(np.interp(self.progress_m, self.cumulative, self._speed_envelope))
+        alignment = max(0., math.cos(heading_error))
+        floor = self.min_speed_target_mps
+        target = floor + (cap - floor) * (.45 + .55 * alignment**2)
+        # Approach continuously; arrival itself is a separate brake request.
+        if drive_distance < self.brake_radius_m:
+            target = min(target, self.cruise_speed_mps * drive_distance / self.brake_radius_m)
+        curve_speed = {'enabled': False, 'active': False, 'status': 'disabled'}
+        if self.curve_speed_planner is not None:
+            target, curve_speed = self.curve_speed_planner.limit(self.progress_m, target, self.cruise_speed_mps)
+        return max(floor, target), curve_speed
+
+    @staticmethod
+    def _motion_at(velocity, tangent, psi_path, psi_body):
+        motion = np.asarray(velocity, dtype=float)
+        if motion.shape != (2,) or not np.isfinite(motion).all():
+            return None, None, None, None
+        along = float(motion @ tangent)
+        # Positive lateral speed increases signed cross-track error.
+        lateral = float(tangent[0]*motion[1] - tangent[1]*motion[0])
+        if np.linalg.norm(motion) < .02:
+            return along, lateral, None, None
+        course = math.atan2(-motion[1], motion[0])
+        return along, lateral, math.degrees(wrap_to_pi(course-psi_path)), math.degrees(wrap_to_pi(course-psi_body))
+
+    def _filter_cross_track(self, error, dt):
+        if self._filtered_cross_track is None:
+            self._filtered_cross_track = error
+            return 0.
+        alpha = 1. if self.cross_track_filter_s <= 0 else -math.expm1(-dt/self.cross_track_filter_s)
+        change = alpha * (error - self._filtered_cross_track)
+        self._filtered_cross_track += change
+        return change / dt
+
+    def _tangent_reference(self, psi_path, speed, lateral_speed, dt=0.0):
+        lead_speed = float(np.clip(speed, self.min_speed_target_mps, self.cruise_speed_mps))
+        lead_m = min(self.curve_preview_m, lead_speed * self.heading_lookahead_s)
+        turn = self._angle_at(self.progress_m + lead_m) - psi_path
+        lead = float(np.clip(turn, -self.max_curve_heading_rad, self.max_curve_heading_rad))
+        lateral_error = self._filtered_cross_track + self.lateral_damping_s * lateral_speed
+        base_correction = math.atan(self.k_f * lateral_error)
+        if (self.cross_track_integral_gain > 0. and self.max_cross_track_integral_rad > 0.
+                and dt > 0. and speed >= .5 * self.min_speed_target_mps):
+            candidate = float(np.clip(
+                self._cross_track_integral + self.cross_track_integral_gain * self._filtered_cross_track * dt,
+                -self.max_cross_track_integral_rad, self.max_cross_track_integral_rad))
+            combined = base_correction + candidate
+            if abs(combined) <= .9 or (self._filtered_cross_track * self._cross_track_integral < 0.):
+                self._cross_track_integral = candidate
+        correction = float(np.clip(base_correction + self._cross_track_integral, -.9, .9))
+        return wrap_to_pi(psi_path + lead + correction), lead, correction
+
+    def _limit_heading_reference(self, target, dt):
+        change = wrap_to_pi(target - self._heading_reference)
+        allowed = self.heading_reference_rate_rps * dt
+        self._heading_reference = wrap_to_pi(self._heading_reference + float(np.clip(change, -allowed, allowed)))
+        return self._heading_reference, abs(change) > allowed + 1e-9
 
     def _project_connected(self, position, step):
         """Score only points *inside* the reachable, connected arc interval."""
@@ -776,49 +777,6 @@ class PathGuidance:
         self.progress_m = float(self.cumulative[index]+ratios[index]*lengths[index])
         self.segment_index = index
 
-    def _advance_progress(self, position):
-        total = float(self.cumulative[-1])
-        search_end = min(total, self.progress_m + self.search_ahead_m)
-        first = max(0, int(np.searchsorted(
-            self.cumulative, self.progress_m, side="right"
-        )) - 1)
-        last = min(
-            len(self.path) - 2,
-            int(np.searchsorted(self.cumulative, search_end, side="right")),
-        )
-        best_distance_sq = None
-        best_progress = self.progress_m
-        for index in range(first, last + 1):
-            p0 = self.path[index]
-            segment = self.path[index + 1] - p0
-            length_sq = float(np.dot(segment, segment))
-            if length_sq <= 1e-12:
-                continue
-            projection = float(np.clip(
-                np.dot(position - p0, segment) / length_sq, 0.0, 1.0
-            ))
-            candidate = p0 + projection * segment
-            candidate_progress = float(
-                self.cumulative[index] + projection * math.sqrt(length_sq)
-            )
-            if candidate_progress + 1e-9 < self.progress_m:
-                continue
-            distance_sq = float(np.dot(position - candidate, position - candidate))
-            if best_distance_sq is None or distance_sq < best_distance_sq:
-                best_distance_sq = distance_sq
-                best_progress = candidate_progress
-
-        self.progress_m = max(self.progress_m, min(best_progress, search_end))
-        self.segment_index = max(
-            self.segment_index,
-            min(
-                len(self.path) - 2,
-                int(np.searchsorted(
-                    self.cumulative, self.progress_m, side="right"
-                )) - 1,
-            ),
-        )
-
     def _point_at(self, distance_m):
         distance = float(np.clip(distance_m, 0.0, self.cumulative[-1]))
         index = min(
@@ -832,29 +790,3 @@ class PathGuidance:
             distance - float(self.cumulative[index])
         ) / segment_length
         return self.path[index] + ratio * (self.path[index + 1] - self.path[index])
-
-    def _tangent_at(self, distance_m):
-        distance = float(np.clip(distance_m, 0.0, self.cumulative[-1]))
-        index = min(
-            len(self.path) - 2,
-            max(0, int(np.searchsorted(
-                self.cumulative, distance, side="right"
-            )) - 1),
-        )
-        tangent = self.path[index + 1] - self.path[index]
-        return _unit(tangent)
-
-    def _chord_reference(self, psi_path, curve_angle, lookahead):
-        correction = math.atan2(self.k_f*self._filtered_cross_track, lookahead)
-        lead = float(np.clip(self.curve_heading_gain*curve_angle,
-                             -self.max_curve_heading_rad, self.max_curve_heading_rad))
-        return wrap_to_pi(psi_path+lead+correction), lead, correction
-
-    def _chord_direction(self, start_m, end_m):
-        total = float(self.cumulative[-1])
-        start = float(np.clip(start_m, 0.0, total))
-        end = float(np.clip(end_m, start, total))
-        chord = self._point_at(end) - self._point_at(start)
-        if float(np.linalg.norm(chord)) <= 1e-9:
-            return self._tangent_at(0.5 * (start + end))
-        return _unit(chord)

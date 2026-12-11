@@ -27,7 +27,8 @@ bool validRecipe(const Recipe &recipe) {
   const auto &prop = recipe.propulsion;
   const auto &fin = recipe.pectoral;
   return finiteValues({tail.amplitudeDegrees, tail.rearAmplitudeRatio,
-      tail.phaseLagRad, tail.turnBiasDegrees, tail.staticSteeringDegrees, tail.rateDegreesPerSecond,
+      tail.phaseLagRad, tail.turnBiasDegrees, tail.rearTurnBiasDegrees,
+      tail.staticSteeringDegrees, tail.rateDegreesPerSecond,
       tail.transitionRateDegreesPerSecond,
       tail.forwardMaximumFrequencyHz, tail.forwardSpeedFraction,
       prop.commandScale, prop.yawGain, prop.ratePercentPerSecond, prop.stopRatePercentPerSecond,
@@ -201,27 +202,39 @@ Result allocate(const Request &input, const Recipe &recipe,
   const uint32_t slewMs = std::min(elapsedMs, recipe.maximumSlewElapsedMs);
   const auto motion = device::tail::schedule(request, recipe.tail, state.tailAmplitudeDegrees);
   result.limitedReasons |= motion.limits;
-  const float minimumBias = std::max(geometry.tailFront.minimumDegrees - geometry.tailFront.centerDegrees,
-      geometry.tailRear.minimumDegrees - geometry.tailRear.centerDegrees);
-  const float maximumBias = std::min(geometry.tailFront.maximumDegrees - geometry.tailFront.centerDegrees,
-      geometry.tailRear.maximumDegrees - geometry.tailRear.centerDegrees);
+  const float rearBiasRatio = device::tail::rearBiasRatio(request.mode, recipe.tail);
+  float minimumBias = geometry.tailFront.minimumDegrees - geometry.tailFront.centerDegrees;
+  float maximumBias = geometry.tailFront.maximumDegrees - geometry.tailFront.centerDegrees;
+  if (rearBiasRatio != 0) {
+    // Express rear travel in front-bias units before intersecting both ranges.
+    const float rearBoundA = (geometry.tailRear.minimumDegrees - geometry.tailRear.centerDegrees) / rearBiasRatio;
+    const float rearBoundB = (geometry.tailRear.maximumDegrees - geometry.tailRear.centerDegrees) / rearBiasRatio;
+    minimumBias = std::max(minimumBias, std::min(rearBoundA, rearBoundB));
+    maximumBias = std::min(maximumBias, std::max(rearBoundA, rearBoundB));
+  }
   const float desiredBias = std::clamp(motion.biasDegrees, minimumBias, maximumBias);
   if (desiredBias != motion.biasDegrees) result.limitedReasons |= TailLimited;
   const bool periodic = motion.amplitudeDegrees > 0 && motion.frequencyHz > 0;
+  const float gaitPeakRate = periodic
+      ? static_cast<float>(algorithm::kTwoPi * motion.frequencyHz *
+          std::max(motion.amplitudeDegrees, state.tailAmplitudeDegrees) *
+          std::max(1.0f, std::abs(recipe.tail.rearAmplitudeRatio)))
+      : 0.0f;
+  const float availableTransitionRate = std::max(0.0f, recipe.tail.rateDegreesPerSecond - gaitPeakRate);
   const float transitionBudget = std::min(recipe.tail.transitionRateDegreesPerSecond,
-      recipe.tail.rateDegreesPerSecond * (periodic ? 1 - recipe.tail.forwardSpeedFraction : 1)) *
-      slewMs * 0.001f;
-  const float biasChange = std::clamp(desiredBias - state.tailBiasDegrees,
-      -transitionBudget, transitionBudget);
+      availableTransitionRate) * slewMs * 0.001f;
+  const float biasStep = transitionBudget / std::max(1.0f, std::abs(rearBiasRatio));
+  const float biasChange = std::clamp(desiredBias - state.tailBiasDegrees, -biasStep, biasStep);
   if (!request.enabled || !request.tailEnabled) state.tailBiasDegrees = 0;
   else state.tailBiasDegrees = request.immediate ? desiredBias : state.tailBiasDegrees + biasChange;
   if (state.tailBiasDegrees != desiredBias) result.limitedReasons |= TailRateLimited;
-  if (motion.amplitudeDegrees > 0 && motion.frequencyHz > 0) {
+  if (periodic) {
     const bool starting = !state.gait.initialized;
     // One parent-owned clock for both joints, including uint32 tick wraparound.
     result.phaseRad = algorithm::advanceGait(state.gait, nowMs, motion.frequencyHz);
     if (!request.immediate) {
-      const float envelopeStep = std::max(0.0f, transitionBudget - std::abs(biasChange)) /
+      // Bias and amplitude advance independently; tail allocation limits joint speed.
+      const float envelopeStep = transitionBudget /
           std::max(1.0f, std::abs(recipe.tail.rearAmplitudeRatio));
       state.tailAmplitudeDegrees = starting ? 0 : state.tailAmplitudeDegrees +
           std::clamp(motion.amplitudeDegrees - state.tailAmplitudeDegrees,

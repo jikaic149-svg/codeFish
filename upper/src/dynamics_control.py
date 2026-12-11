@@ -29,11 +29,11 @@ class DynamicsControl:
         motion = value.get('motion')
         if motion not in ('straight', 'left', 'right'): raise ValueError('请选择直行、左转或右转')
         result = {**payload, 'motion': motion}
-        result.update(pool_width_m=3.,pool_height_m=1.6,camera_height_m=2.67)
+        result.update(pool_width_m=3.5,pool_height_m=1.3,camera_height_m=2.67)
         return result
 
     def _readiness(self, settings=None):
-        settings = settings or self.recorder.settings or {'pool_width_m': 3., 'pool_height_m': 1.6}
+        settings = settings or self.recorder.settings or {'pool_width_m': 3.5, 'pool_height_m': 1.3}
         result = dict(ready=False, reason='', wifi_authorized=False, firmware_supported=False,
                       vision_ready=False, heading_ready=False, pool_matches=False, lora_healthy=False)
         host = self.station.host

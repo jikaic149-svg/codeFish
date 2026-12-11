@@ -23,6 +23,7 @@ struct TailRecipe {
   float rearAmplitudeRatio = 0;
   float phaseLagRad = 0;  // rear = sin(sharedPhase - lag)
   float turnBiasDegrees = 0;
+  float rearTurnBiasDegrees = 0;
   float staticSteeringDegrees = 0;
   float rateDegreesPerSecond = 0;
   float transitionRateDegreesPerSecond = 0; // Bias/envelope and static start/return speed.
@@ -91,7 +92,8 @@ inline robofish::motion::Recipe makeRecipe(DriveMode mode) {
       static_cast<float>(algorithm::kTwoPi / 360);
   // These are nominal yaw-to-tail geometric gains, not ESC wiring polarity.
   const float tailYawSign = lora::kTurnDirection * lora::kTailSteeringDirection;
-  recipe.tail.turnBiasDegrees = lora::kTailTurnBiasDegrees * tailYawSign;
+  recipe.tail.turnBiasDegrees = recipe.tail.rearTurnBiasDegrees =
+      lora::kTailManualTurnBiasDegrees * tailYawSign;
   recipe.tail.staticSteeringDegrees = lora::kTailStaticSteeringDegrees * tailYawSign;
   recipe.tail.rateDegreesPerSecond = lora::kTailStepPer10Ms * 100;
   recipe.tail.transitionRateDegreesPerSecond = config::control::kTailTransitionDegreesPerSecond;

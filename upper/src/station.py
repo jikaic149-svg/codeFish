@@ -528,16 +528,13 @@ class Workstation:
             if hardware:
                 binding=device_client.CLIENT.control_binding(host,session)
                 view=device_client.CLIENT.robot(host)
-                if view.get('attitude_control',{}).get('heading_target_supported') is not True:
+                attitude=view.get('attitude_control',{})
+                if attitude.get('heading_target_supported') is not True:
                     raise device_client.DeviceError('循迹需要支持航向目标的 S3 固件，请烧录 2.7.0 或更新固件',code='unsupported_control')
-                if view.get('attitude_control',{}).get('heading_tail_guidance_supported') is not True:
+                if attitude.get('heading_tail_guidance_supported') is not True:
                     raise device_client.DeviceError('实测动力循迹需要 2.7.3-tail-guidance 固件，请先升级并重新连接',code='unsupported_control')
-                if view.get('attitude_control',{}).get('heading_allocation_profile')!='hybrid_gait_tail_bias':
-                    raise device_client.DeviceError('摆尾＋双桨循迹需要 2.7.5-hybrid-guidance 固件，请先升级并重新连接',code='unsupported_control')
-                if (view.get('attitude_control',{}).get('heading_tail_amplitude_gain') or 0)<1.5:
-                    raise device_client.DeviceError('加大摆幅的循迹需要 2.7.6-strong-tail 固件，请先升级并重新连接',code='unsupported_control')
-                if view.get('attitude_control',{}).get('heading_bias_priority_supported') is not True:
-                    raise device_client.DeviceError('转向优先的摆尾循迹需要 2.7.7-steering-priority 固件，请先升级并重新连接',code='unsupported_control')
+                if attitude.get('heading_allocation_profile')!='prop_surge_tail_bias':
+                    raise device_client.DeviceError('双桨推进＋尾舵循迹需要 2.8.0-prop-surge-tail-rudder 固件，请先升级并重新连接',code='unsupported_control')
                 if view.get('control',{}).get('lora_healthy') is True:
                     raise device_client.DeviceError('LoRa 仍占有主控，请等待鱼端释放后再启动 Wi-Fi 循迹')
                 with self.guard:

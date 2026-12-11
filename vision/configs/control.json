@@ -1,6 +1,6 @@
 {
   "units": "World x right/y down; heading CCW positive; raw body IMU yaw CW positive. Speed m/s; PID outputs percent.",
-  "guidance_basis": "Experimental tuning awaiting water-test confirmation, not a measured turning envelope. Tangent tracking limits forward speed by preview curvature and alignment; 0.04 m/s is not a tracking floor. Hybrid tail and common propeller remain 1:1 commands, not thrust shares. Desired rounding radius is a geometric request.",
+  "guidance_basis": "Experimental tuning awaiting water-test confirmation. Adaptive rounding fits available space; the speed envelope slows before curves while preserving a 0.06 m/s target floor for rudder flow. The propellers supply surge and the tail provides heading bias.",
   "model": {
     "imgsz": 960,
     "confidence": 0.25
@@ -15,43 +15,38 @@
     "ki": 10.0,
     "kd": 6.0,
     "integral_limit": 12.0,
-    "max_speed_mps": 0.8
+    "max_speed_mps": 0.8,
+    "overspeed_cut_band_mps": 0.04,
+    "turn_min_power_pct": 8.0
   },
   "guidance": {
     "lookahead_m": 0.5,
     "min_lookahead_m": 0.35,
-    "cross_track_gain": 0.6,
+    "cross_track_gain": 3.125,
+    "cross_track_integral_gain": 0.45,
+    "max_cross_track_integral_deg": 16.0,
     "full_attraction_error_m": 0.4,
     "curve_preview_m": 0.5,
-    "curve_heading_gain": 1.1,
-    "max_curve_heading_deg": 22.0,
+    "max_curve_heading_deg": 35.0,
     "cross_track_filter_s": 0.35,
-    "heading_reference_rate_deg_s": 35.0,
+    "heading_reference_rate_deg_s": 70.0,
     "desired_turn_radius_m": 0.68,
-    "path_smoothing_offset_m": 0.15,
-    "curve_speed_ratio": 0.4166666666666667,
-    "cruise_speed_mps": 0.155,
-    "min_speed_mps": 0.04
-  },
-  "phase1_guidance": {
-    "enabled": true,
+    "path_smoothing_offset_m": 0.28,
+    "cruise_speed_mps": 0.14,
+    "min_speed_mps": 0.06,
     "adaptive_rounding": true,
     "min_turn_radius_m": 0.5,
-    "straight_speed_mps": 0.155,
-    "curve_speed_mps": 0.085,
-    "decouple_curvature_per_m": 0.34,
-    "prop_cut_lookahead_m": 0.13,
-    "decouple_heading_deg": 23.0,
-    "decouple_cross_track_m": 0.14,
-    "reverse_decel_mps2": 0.03,
-    "heading_lookahead_s": 2.6,
-    "lookahead_speed_min_mps": 0.07,
-    "lookahead_speed_max_mps": 0.13
+    "reverse_decel_mps2": 0.015,
+    "heading_lookahead_s": 1.4,
+    "lateral_damping_s": 0.85,
+    "turn_budget_rps": 0.11,
+    "fix_speed_mps": 0.19,
+    "fix_slack_m": 0.014
   },
   "planar_kf": {
     "enabled": true,
-    "accel_sigma_mps2": 0.42,
-    "meas_sigma_m": 0.008,
+    "accel_sigma_mps2": 0.18,
+    "meas_sigma_m": 0.020,
     "nis_threshold": 11.83,
     "max_predict_s": 0.4,
     "imu_yaw_std_deg": 3.0,
@@ -64,14 +59,6 @@
     "tight_speed_mps": 0.045,
     "simplify_tolerance_m": 0.02,
     "max_rounding_offset_m": 0.15
-  },
-  "tangent_tracking": {
-    "capture_length_m": 0.32,
-    "lateral_damping_s": 0.85,
-    "curvature_lead_m": 0.26,
-    "turn_budget_rps": 0.11,
-    "fix_speed_mps": 0.19,
-    "fix_slack_m": 0.014
   },
   "trace_validation": {
     "enabled": true
